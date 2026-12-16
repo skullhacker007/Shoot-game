@@ -5,31 +5,26 @@ using UnityEngine;
 
 /// <summary>
 /// Manages endless, frame-budgeted zombie spawning around the traveling player:
-/// caps animated zombies at 20, spawns in a 35-60 m band just outside camera view,
-/// removes far-away out-of-view non-chasing zombies, and spawns the initial 20 a few per frame after loading.
+/// maintains a dense horde of 75 zombies across all ZombieCatalog archetypes,
+/// spawns in a 18-96 m band around the player (out of close camera view),
+/// removes far-away out-of-view non-chasing zombies, and fills the world smoothly across frames.
 /// </summary>
 public class ZombieSpawner : MonoBehaviour
 {
-    private static readonly string[] EnemyResourcePaths =
-    {
-        "Enemies/ShirtlessZombie",
-        "Enemies/ZombieMale",
-    };
-
     private static readonly Dictionary<string, GameObject> PreloadedPrefabs = new Dictionary<string, GameObject>();
 
     [Header("Cap & Pacing")]
-    [SerializeField] private int maxAnimatedZombies = 26;
-    [SerializeField] private int spawnsPerFrame = 2;
-    [SerializeField] private float respawnDelay = 4f;
+    [SerializeField] private int maxAnimatedZombies = 75;
+    [SerializeField] private int spawnsPerFrame = 4;
+    [SerializeField] private float respawnDelay = 2.5f;
 
     [Header("Spawn Band & Culling")]
-    [SerializeField] private float minSpawnDistance = 24f;
-    [SerializeField] private float maxSpawnDistance = 88f;
-    [SerializeField] private float minCameraVisibleDistance = 48f;
-    [SerializeField] private float despawnDistance = 112f;
+    [SerializeField] private float minSpawnDistance = 18f;
+    [SerializeField] private float maxSpawnDistance = 96f;
+    [SerializeField] private float minCameraVisibleDistance = 40f;
+    [SerializeField] private float despawnDistance = 120f;
     [SerializeField] private float cullCheckInterval = 0.25f;
-    [SerializeField] private float minZombieSpacing = 12f;
+    [SerializeField] private float minZombieSpacing = 5.5f;
 
     public static ZombieSpawner ActiveInstance { get; private set; }
     public static int SessionKillCount { get; private set; }
@@ -73,9 +68,10 @@ public class ZombieSpawner : MonoBehaviour
 
     public static IEnumerator PreloadPrefabsRoutine()
     {
-        for (int i = 0; i < EnemyResourcePaths.Length; i++)
+        IReadOnlyList<ZombieArchetype> archetypes = ZombieCatalog.All;
+        for (int i = 0; i < archetypes.Count; i++)
         {
-            string path = EnemyResourcePaths[i];
+            string path = archetypes[i].ResourcePath;
             if (PreloadedPrefabs.TryGetValue(path, out GameObject cached) && cached != null)
             {
                 continue;
@@ -102,9 +98,10 @@ public class ZombieSpawner : MonoBehaviour
             return;
         }
 
-        for (int i = 0; i < EnemyResourcePaths.Length; i++)
+        IReadOnlyList<ZombieArchetype> archetypes = ZombieCatalog.All;
+        for (int i = 0; i < archetypes.Count; i++)
         {
-            GameObject prefab = GetEnemyPrefab(EnemyResourcePaths[i]);
+            GameObject prefab = GetEnemyPrefab(archetypes[i].ResourcePath);
             if (prefab != null)
             {
                 results.Add(prefab);
@@ -296,13 +293,13 @@ public class ZombieSpawner : MonoBehaviour
             return false;
         }
 
-        string path = EnemyResourcePaths[spawnCounter % EnemyResourcePaths.Length];
+        ZombieArchetype archetype = ZombieCatalog.PickForSpawnIndex(spawnCounter);
         spawnCounter++;
 
-        GameObject prefab = GetEnemyPrefab(path);
+        GameObject prefab = GetEnemyPrefab(archetype.ResourcePath);
         if (prefab == null)
         {
-            Debug.LogWarning($"ZombieSpawner: could not load '{path}' from Resources. Run Tools > Setup Man Animator in Unity.");
+            Debug.LogWarning($"ZombieSpawner: could not load '{archetype.ResourcePath}' from Resources. Run Tools > Setup Enemies in Unity.");
             return false;
         }
 

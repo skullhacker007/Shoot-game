@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// AI controller for ShirtlessZombieFree and ZombieMale_AAB.
+/// AI controller for all zombie archetypes (ShirtlessZombieFree, ZombieMale_AAB, ZombieMutant, FatZombie).
 /// Chases the player using CharacterController, raises arms in a zombie stance via Humanoid IK,
 /// swipes to damage the player at close range, and collapses when defeated.
 /// </summary>
@@ -102,6 +102,27 @@ public class ZombieAI : MonoBehaviour
     {
         homePoint = pos;
         patrolTarget = pos;
+    }
+
+    /// <summary>Applies archetype movement, range, and combat values to this zombie instance.</summary>
+    public void ApplyArchetype(ZombieArchetype archetype)
+    {
+        if (archetype == null)
+        {
+            return;
+        }
+
+        moveSpeed = archetype.MoveSpeed;
+        patrolSpeed = archetype.PatrolSpeed;
+        chaseRange = archetype.ChaseRange;
+        attackRange = archetype.AttackRange;
+        attackHitRadius = archetype.AttackHitRadius;
+        attackDamagePercent = archetype.AttackDamagePercent;
+        attackCooldown = archetype.AttackCooldown;
+
+        personalMoveSpeed = moveSpeed * Random.Range(0.78f, 1.24f);
+        personalPatrolSpeed = patrolSpeed * Random.Range(0.80f, 1.20f);
+        personalChaseRange = chaseRange * Random.Range(0.72f, 1.08f);
     }
 
     private void OnEnable()
@@ -215,7 +236,7 @@ public class ZombieAI : MonoBehaviour
                     StartAttack();
                 }
             }
-            else if (distance <= 85f)
+            else if (distance <= 90f)
             {
                 UpdatePatrol(dt, ref moveDir, ref currentSpeed);
             }
@@ -378,9 +399,13 @@ public class ZombieAI : MonoBehaviour
             swipe = Mathf.Sin(normalized * Mathf.PI);
         }
 
-        // Zombie outstretched arms pose + forward swipe when attacking.
-        Vector3 rightLocal = new Vector3(0.24f - swipe * 0.18f, 1.32f - swipe * 0.08f, 0.42f + swipe * 0.28f);
-        Vector3 leftLocal = new Vector3(-0.24f + swipe * 0.18f, 1.30f - swipe * 0.08f, 0.40f + swipe * 0.28f);
+        float heightScale = controller != null ? Mathf.Max(0.85f, controller.height / 1.85f) : 1f;
+        float handHalfWidth = controller != null ? Mathf.Max(0.24f, controller.radius * 0.72f) : 0.24f;
+        float handForward = controller != null ? Mathf.Max(0.42f, controller.radius * 1.15f) : 0.42f;
+
+        // Zombie outstretched arms pose + forward swipe when attacking, scaled to body width/height.
+        Vector3 rightLocal = new Vector3(handHalfWidth - swipe * 0.18f, 1.32f * heightScale - swipe * 0.08f, handForward + swipe * 0.28f);
+        Vector3 leftLocal = new Vector3(-handHalfWidth + swipe * 0.18f, 1.30f * heightScale - swipe * 0.08f, (handForward - 0.02f) + swipe * 0.28f);
 
         animator.SetIKPositionWeight(AvatarIKGoal.RightHand, 0.85f);
         animator.SetIKRotationWeight(AvatarIKGoal.RightHand, 0.65f);

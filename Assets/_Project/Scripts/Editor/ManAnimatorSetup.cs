@@ -24,11 +24,6 @@ public static class ManAnimatorSetup
     private const string ControllerPath = "Assets/_Project/Animations/Man.controller";
     private const string ZombieControllerPath = "Assets/_Project/Animations/Zombie.controller";
 
-    private const string ShirtlessZombieSourcePath = "Assets/_Project/Characters/ShirtlessZombieFree/Prefabs/ShirtlessZombie_FREE_URP.prefab";
-    private const string ZombieMaleSourcePath = "Assets/_Project/Characters/ZombieMale_AAB/Prefabs/URP/ZombieMale_AAB_URP.prefab";
-    private const string ShirtlessZombieResourcePath = "Assets/_Project/Resources/Enemies/ShirtlessZombie.prefab";
-    private const string ZombieMaleResourcePath = "Assets/_Project/Resources/Enemies/ZombieMale.prefab";
-    private const string ZombieMaleBodyUrpMatPath = "Assets/_Project/Characters/ZombieMale_AAB/Model/Materials/URP/ZombieMale_Body_MAT_URP.mat";
     private const string RangerMaterialPath = "Assets/JC_StylizedModularCharacters/Materials/M_StylizedModularCharacter_Ranger_01.mat";
     private const string PlayerMaterialPath = "Assets/Kevin Iglesias/Human Animations/Unity Demo Scenes/Human Basic Motions/Materials/HumanBasicMotions_SceneDummy.mat";
     private const string FloodedGroundsMaterialsFolder = "Assets/Flooded_Grounds/Content/Materials";
@@ -75,7 +70,6 @@ public static class ManAnimatorSetup
     {
         if (NeedsWeaponMaterialUpgrade() ||
             NeedsPlayerMaterialUpgrade() ||
-            NeedsZombieMaleMaterialRepair() ||
             NeedsFloodedGroundsMaterialUpgrade() ||
             NeedsFloodedGroundsTreeRepair() ||
             NeedsSceneInBuildSettings(FloodedGroundsBackground.ScenePath))
@@ -198,43 +192,12 @@ public static class ManAnimatorSetup
             return true;
         }
 
-        if (EnemyPrefabNeedsSetup(ShirtlessZombieResourcePath, zombieController) ||
-            EnemyPrefabNeedsSetup(ZombieMaleResourcePath, zombieController))
+        if (EnemySetup.NeedsEnemySetup(zombieController))
         {
             return true;
         }
 
         return false;
-    }
-
-    private static bool EnemyPrefabNeedsSetup(string resourcePrefabPath, AnimatorController zombieController)
-    {
-        GameObject enemy = AssetDatabase.LoadAssetAtPath<GameObject>(resourcePrefabPath);
-        if (enemy == null)
-        {
-            return true;
-        }
-
-        Animator anim = enemy.GetComponent<Animator>();
-        if (anim == null || anim.runtimeAnimatorController != zombieController || anim.applyRootMotion)
-        {
-            return true;
-        }
-
-        foreach (Renderer r in enemy.GetComponentsInChildren<Renderer>(true))
-        {
-            foreach (Material mat in r.sharedMaterials)
-            {
-                if (mat == null || mat.shader == null || !mat.shader.name.StartsWith("Universal Render Pipeline"))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return enemy.GetComponent<CharacterController>() == null ||
-               enemy.GetComponent<Health>() == null ||
-               enemy.GetComponent<ZombieAI>() == null;
     }
 
     private static bool NeedsSceneInBuildSettings(string scenePath)
@@ -385,28 +348,6 @@ public static class ManAnimatorSetup
                Mathf.Abs(a.b - b.b) < 0.02f;
     }
 
-    private static bool NeedsZombieMaleMaterialRepair()
-    {
-        GameObject source = AssetDatabase.LoadAssetAtPath<GameObject>(ZombieMaleSourcePath);
-        if (source == null)
-        {
-            return false;
-        }
-
-        foreach (Renderer r in source.GetComponentsInChildren<Renderer>(true))
-        {
-            foreach (Material mat in r.sharedMaterials)
-            {
-                if (mat == null || mat.shader == null || !mat.shader.name.StartsWith("Universal Render Pipeline"))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     private static bool NeedsFloodedGroundsTreeRepair()
     {
         if (!AssetDatabase.IsValidFolder(FloodedGroundsTreesFolder))
@@ -498,7 +439,6 @@ public static class ManAnimatorSetup
     {
         UpgradeWeaponMaterialsToUrp();
         UpgradePlayerMaterialToUrp();
-        RepairZombieMaleSourcePrefab();
         UpgradeFloodedGroundsMaterialsToUrp();
         RepairFloodedGroundsTrees();
         EnsureSceneInBuildSettings(FloodedGroundsBackground.ScenePath);
@@ -525,8 +465,7 @@ public static class ManAnimatorSetup
             ConfigurePlayerPrefab(existingPlayerController);
             if (existingZombieController != null)
             {
-                ConfigureEnemyPrefab(ShirtlessZombieSourcePath, ShirtlessZombieResourcePath, existingZombieController);
-                ConfigureEnemyPrefab(ZombieMaleSourcePath, ZombieMaleResourcePath, existingZombieController);
+                EnemySetup.SetupAllEnemies(existingZombieController);
             }
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -564,8 +503,7 @@ public static class ManAnimatorSetup
         AnimatorController zombieController = BuildZombieController(idle, walk, run, sprint, jumpBegin, fall, jumpLand);
 
         ConfigurePlayerPrefab(controller);
-        ConfigureEnemyPrefab(ShirtlessZombieSourcePath, ShirtlessZombieResourcePath, zombieController);
-        ConfigureEnemyPrefab(ZombieMaleSourcePath, ZombieMaleResourcePath, zombieController);
+        EnemySetup.SetupAllEnemies(zombieController);
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -924,71 +862,6 @@ public static class ManAnimatorSetup
         Vector3 centerOnAxis = pA + dir * (t * len);
         Vector3 radial = v - centerOnAxis;
         return v + radial * (radialAmount * w * belly);
-    }
-
-    private static void ConfigureEnemyPrefab(string sourcePath, string targetResourcePath, AnimatorController zombieController)
-    {
-        GameObject sourcePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(sourcePath);
-        if (sourcePrefab == null)
-        {
-            Debug.LogWarning($"ManAnimatorSetup: enemy source prefab not found at '{sourcePath}'.");
-            return;
-        }
-
-        EnsureDirectory(targetResourcePath);
-        if (AssetDatabase.LoadAssetAtPath<GameObject>(targetResourcePath) != null)
-        {
-            AssetDatabase.DeleteAsset(targetResourcePath);
-        }
-
-        if (!AssetDatabase.CopyAsset(sourcePath, targetResourcePath))
-        {
-            Debug.LogError($"ManAnimatorSetup: failed to copy '{sourcePath}' to '{targetResourcePath}'.");
-            return;
-        }
-
-        GameObject prefabRoot = PrefabUtility.LoadPrefabContents(targetResourcePath);
-        if (prefabRoot == null)
-        {
-            return;
-        }
-
-        Animator animator = prefabRoot.GetComponent<Animator>();
-        if (animator != null)
-        {
-            animator.runtimeAnimatorController = zombieController;
-            animator.applyRootMotion = false;
-        }
-
-        CharacterController cc = prefabRoot.GetComponent<CharacterController>();
-        if (cc == null)
-        {
-            cc = prefabRoot.AddComponent<CharacterController>();
-        }
-        cc.height = 1.85f;
-        cc.radius = 0.35f;
-        cc.center = new Vector3(0f, 0.92f, 0f);
-        cc.stepOffset = 0.3f;
-        cc.skinWidth = 0.05f;
-
-        Health health = prefabRoot.GetComponent<Health>();
-        if (health == null)
-        {
-            health = prefabRoot.AddComponent<Health>();
-        }
-        SerializedObject serializedHealth = new SerializedObject(health);
-        serializedHealth.FindProperty("maxHealth").floatValue = 100f;
-        serializedHealth.FindProperty("respawnOnDeath").boolValue = false;
-        serializedHealth.FindProperty("healInPlaceOnZero").boolValue = false;
-        serializedHealth.ApplyModifiedPropertiesWithoutUndo();
-
-        if (prefabRoot.GetComponent<ZombieAI>() == null)
-        {
-            prefabRoot.AddComponent<ZombieAI>();
-        }
-
-        PrefabUtility.SaveAsPrefabAsset(prefabRoot, targetResourcePath);
-        PrefabUtility.UnloadPrefabContents(prefabRoot);
     }
 
     private static void EnsureDirectory(string assetPath)
@@ -1565,49 +1438,6 @@ public static class ManAnimatorSetup
         }
 
         return null;
-    }
-
-    private static void RepairZombieMaleSourcePrefab()
-    {
-        Material bodyUrpMat = AssetDatabase.LoadAssetAtPath<Material>(ZombieMaleBodyUrpMatPath);
-        if (bodyUrpMat == null)
-        {
-            return;
-        }
-
-        GameObject root = PrefabUtility.LoadPrefabContents(ZombieMaleSourcePath);
-        if (root == null)
-        {
-            return;
-        }
-
-        bool modified = false;
-        foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
-        {
-            Material[] mats = r.sharedMaterials;
-            bool rendererChanged = false;
-            for (int i = 0; i < mats.Length; i++)
-            {
-                Material mat = mats[i];
-                if (mat == null || mat.shader == null || !mat.shader.name.StartsWith("Universal Render Pipeline"))
-                {
-                    mats[i] = bodyUrpMat;
-                    rendererChanged = true;
-                }
-            }
-
-            if (rendererChanged)
-            {
-                r.sharedMaterials = mats;
-                modified = true;
-            }
-        }
-
-        if (modified)
-        {
-            PrefabUtility.SaveAsPrefabAsset(root, ZombieMaleSourcePath);
-        }
-        PrefabUtility.UnloadPrefabContents(root);
     }
 
     private static void RepairFloodedGroundsTrees()
