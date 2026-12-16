@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 2af9697f86f35627c5788fc87a0a7982
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Runtime/Interactables/Pickup.cs
+  uploadId: 1044128

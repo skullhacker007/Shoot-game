@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 07351c2cf6b7889f4f4e70ea35b342b4
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Runtime/Input/LegacyInteractionInput.cs
+  uploadId: 1044128

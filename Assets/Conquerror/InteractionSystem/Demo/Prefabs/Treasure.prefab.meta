@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: d1ced7ea6fff85d43ae34b1631a1d52c
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/Treasure.prefab
+  uploadId: 1044128

@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: a7e947af310eca0a2be5e4fd063c3601
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/Crate.prefab
+  uploadId: 1044128

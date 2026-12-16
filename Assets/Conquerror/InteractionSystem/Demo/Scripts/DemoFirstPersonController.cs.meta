@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: aeef30a4a708e5084d321e16b32cda6d
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Scripts/DemoFirstPersonController.cs
+  uploadId: 1044128

@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 102dd459bb3ffe2826b850a8e6fa66eb
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Runtime/InputSystem/InputSystemInteractionInput.cs
+  uploadId: 1044128

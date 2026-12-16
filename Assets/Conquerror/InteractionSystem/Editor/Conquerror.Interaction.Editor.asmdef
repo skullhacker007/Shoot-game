@@ -1,0 +1,19 @@
+{
+    "name": "Conquerror.Interaction.Editor",
+    "rootNamespace": "Conquerror.Interaction.EditorTools",
+    "references": [
+        "Conquerror.Interaction",
+        "Conquerror.Interaction.UI"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

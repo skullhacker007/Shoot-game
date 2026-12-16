@@ -1,0 +1,165 @@
+using System.Collections;
+using System.Collections.Generic;
+using Conquerror.Interaction;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+/// <summary>
+/// A weapon pickup. Pressing the interact key (E) equips the weapon on the interacting character.
+/// Placement and hover motion come from WorldPickup.
+/// </summary>
+public class WeaponPickup : WorldPickup
+{
+    public const string ResourceFolder = "Weapons/";
+
+    private static readonly Dictionary<string, GameObject> PreloadedWeaponPrefabs = new Dictionary<string, GameObject>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        PreloadedWeaponPrefabs.Clear();
+    }
+
+    public static IEnumerator PreloadWeaponsRoutine(IReadOnlyList<string> weaponNames)
+    {
+        if (weaponNames == null)
+        {
+            yield break;
+        }
+
+        for (int i = 0; i < weaponNames.Count; i++)
+        {
+            string weaponName = weaponNames[i];
+            if (string.IsNullOrEmpty(weaponName))
+            {
+                continue;
+            }
+
+            if (PreloadedWeaponPrefabs.TryGetValue(weaponName, out GameObject existing) && existing != null)
+            {
+                continue;
+            }
+
+            ResourceRequest req = Resources.LoadAsync<GameObject>(ResourceFolder + weaponName);
+            while (!req.isDone)
+            {
+                yield return null;
+            }
+
+            GameObject loaded = req.asset as GameObject;
+            if (loaded != null)
+            {
+                PreloadedWeaponPrefabs[weaponName] = loaded;
+            }
+        }
+    }
+
+    public static GameObject GetWeaponPrefab(string weaponName)
+    {
+        if (string.IsNullOrEmpty(weaponName))
+        {
+            return null;
+        }
+
+        if (PreloadedWeaponPrefabs.TryGetValue(weaponName, out GameObject cached) && cached != null)
+        {
+            return cached;
+        }
+
+        GameObject loaded = Resources.Load<GameObject>(ResourceFolder + weaponName);
+        if (loaded != null)
+        {
+            PreloadedWeaponPrefabs[weaponName] = loaded;
+        }
+
+        return loaded;
+    }
+
+    public static void CollectPreloadedPrefabs(List<GameObject> results)
+    {
+        if (results == null)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, GameObject> kvp in PreloadedWeaponPrefabs)
+        {
+            if (kvp.Value != null)
+            {
+                results.Add(kvp.Value);
+            }
+        }
+    }
+
+    [SerializeField] private string weaponName;
+
+    public string WeaponName => weaponName;
+
+    protected override float RestClearance => 0.34f;
+
+    private void Awake()
+    {
+        if (string.IsNullOrEmpty(weaponName))
+        {
+            weaponName = gameObject.name.Replace(" (pickup)", string.Empty);
+        }
+
+        if (string.IsNullOrEmpty(prompt) || prompt == "Interact")
+        {
+            prompt = $"Pick up {weaponName}";
+        }
+
+        InitializeHover();
+    }
+
+    /// <summary>Creates an interactable weapon pickup at the given world surface position.</summary>
+    public static WeaponPickup Create(string weaponName, Vector3 surfacePosition)
+    {
+        GameObject prefab = GetWeaponPrefab(weaponName);
+        if (prefab == null)
+        {
+            Debug.LogError($"WeaponPickup: could not load '{ResourceFolder}{weaponName}' from Resources.");
+            return null;
+        }
+
+        GameObject pickupObject = Instantiate(prefab, surfacePosition + Vector3.up * 0.4f, Quaternion.identity);
+        pickupObject.name = weaponName + " (pickup)";
+        pickupObject.transform.localScale = Vector3.one * PlayerWeapons.GetDisplayScale(weaponName);
+
+        foreach (Renderer renderer in pickupObject.GetComponentsInChildren<Renderer>(true))
+        {
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+
+        MakeTriggerCollider(pickupObject);
+
+        WeaponPickup pickup = pickupObject.AddComponent<WeaponPickup>();
+        pickup.Configure(weaponName);
+        pickup.PlaceOnSurface(surfacePosition);
+
+        if (pickupObject.GetComponent<InteractableHighlight>() == null)
+        {
+            pickupObject.AddComponent<InteractableHighlight>();
+        }
+
+        return pickup;
+    }
+
+    public void Configure(string newWeaponName)
+    {
+        weaponName = newWeaponName;
+        prompt = $"Pick up {weaponName}";
+    }
+
+    protected override void HandleInteract(Interactor interactor)
+    {
+        PlayerWeapons weapons = interactor != null ? interactor.GetComponentInParent<PlayerWeapons>() : null;
+        if (weapons != null)
+        {
+            weapons.Equip(weaponName);
+        }
+
+        Destroy(gameObject);
+    }
+}

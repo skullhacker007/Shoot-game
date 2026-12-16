@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interaction System - Documentation</title>
+<style>
+:root {
+  --bg: #f7f7f5;
+  --panel: #ffffff;
+  --text: #1d1f23;
+  --muted: #5d636c;
+  --line: #e2e3e0;
+  --accent: #2f6fde;
+  --accent-soft: #e8f0fd;
+  --code-bg: #f0f1ee;
+  --tip: #fff6dd;
+  --tip-line: #e8c96a;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181b;
+    --panel: #1f2125;
+    --text: #e6e7e9;
+    --muted: #9aa0a8;
+    --line: #2f3238;
+    --accent: #7aa7ff;
+    --accent-soft: #233150;
+    --code-bg: #26292e;
+    --tip: #2e2a1c;
+    --tip-line: #7a6626;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+.wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+header h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); }
+nav {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  margin: 24px -20px 0; padding: 10px 20px;
+  display: flex; flex-wrap: wrap; gap: 6px 16px;
+  font-size: 0.92rem;
+}
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover { color: var(--accent); }
+h2 { font-size: 1.4rem; margin: 48px 0 12px; padding-top: 8px; scroll-margin-top: 64px; }
+h3 { font-size: 1.08rem; margin: 28px 0 8px; }
+a { color: var(--accent); }
+p, li { max-width: 72ch; }
+ol, ul { padding-left: 1.4em; }
+li { margin: 4px 0; }
+code {
+  font: 0.88em/1.5 ui-monospace, "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+  background: var(--code-bg);
+  padding: 1px 5px; border-radius: 4px;
+}
+pre {
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+}
+pre code { background: none; padding: 0; }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.94rem; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td:first-child { white-space: nowrap; font-weight: 500; }
+.tip {
+  background: var(--tip);
+  border-left: 3px solid var(--tip-line);
+  padding: 10px 14px; border-radius: 0 6px 6px 0;
+  margin: 16px 0;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px 18px 10px;
+  margin: 14px 0;
+}
+.badge {
+  display: inline-block;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 0.78rem; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px;
+  vertical-align: middle; margin-left: 6px;
+}
+kbd {
+  font: 0.85em ui-monospace, Consolas, monospace;
+  border: 1px solid var(--line); border-bottom-width: 2px;
+  background: var(--panel);
+  border-radius: 4px; padding: 0 5px;
+}
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.grid .card h3 { margin-top: 12px; }
+footer { margin-top: 56px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Interaction System</h1>
+  <p>Look at an object, press a key, something happens. For Unity 6 (3D).</p>
+</header>
+
+<nav>
+  <a href="#start">Quick start</a>
+  <a href="#demo">Demo</a>
+  <a href="#no-code">No-code guide</a>
+  <a href="#components">Components</a>
+  <a href="#code">For programmers</a>
+  <a href="#faq">Troubleshooting</a>
+  <a href="#changes">What&#39;s changed</a>
+  <a href="#learn">Learn more</a>
+</nav>
+
+<section>
+<h2 id="start">Quick start</h2>
+<p>You need Unity 6. TextMeshPro and UI come with Unity. It works with the new Input System, the old Input Manager, or both, and with any render pipeline (Built-in, URP, HDRP).</p>
+<ol>
+  <li>Copy the <code>Assets/Conquerror</code> folder into your project.</li>
+  <li><b>Player:</b> add the <code>Interactor</code> component to your player. It finds the camera on its own.</li>
+  <li><b>Object:</b> add <code>Interactable</code> (or <code>Door</code>, <code>Pickup</code>, <code>SwitchInteractable</code>) to any object that has a collider. Type a <b>Prompt</b>, like "Open chest".</li>
+  <li><b>UI:</b> create an empty object and add <code>InteractionPromptUI</code>. It builds the on-screen prompt for you.</li>
+  <li>Press Play, look at the object, press <kbd>E</kbd>.</li>
+</ol>
+<div class="tip">Prompt text is blank? Use <b>Window &rsaquo; TextMeshPro &rsaquo; Import TMP Essential Resources</b> once.</div>
+</section>
+
+<section>
+<h2 id="demo">Try the demo</h2>
+<p>Open <code>Conquerror/InteractionSystem/Demo/InteractionDemo.unity</code> and press Play. It has a door, a lever that turns on a lamp, a crate you hold <kbd>E</kbd> on to find a key, a locked door that needs that key, an NPC to talk to, and a treasure to find.</p>
+<div class="table"><table>
+  <tr><th>Control</th><th>Action</th></tr>
+  <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> + mouse</td><td>Move and look</td></tr>
+  <tr><td><kbd>Shift</kbd></td><td>Sprint</td></tr>
+  <tr><td><kbd>E</kbd> (gamepad: West button)</td><td>Interact. Hold it on the crate.</td></tr>
+  <tr><td><kbd>Esc</kbd> / click</td><td>Free the mouse / lock it again</td></tr>
+</table></div>
+<p>Every demo object is also a ready-made prefab in <code>Demo/Prefabs</code>, so you can drag them into your own scenes.</p>
+</section>
+
+<section>
+<h2 id="no-code">No-code guide <span class="badge">non-coders</span></h2>
+<p>You can build whole puzzles without writing code. Every interactable has <b>event slots</b> in the Inspector (such as <b>On Interact</b>). An event slot means "when this happens, do that".</p>
+
+<h3>How to connect an event</h3>
+<ol>
+  <li>Select the object the player interacts with, for example a lever.</li>
+  <li>In its event slot (for example <b>On Turned On</b>), click <b>+</b>.</li>
+  <li>Drag the object that should react (for example a door) into the empty box.</li>
+  <li>Pick what it should do from the dropdown (for example <b>Door &rsaquo; Toggle</b>).</li>
+</ol>
+
+<h3>Recipes</h3>
+<div class="grid">
+  <div class="card">
+    <h3>Locked door + key</h3>
+    <p>On the <code>Door</code>, set <b>Required Key Id</b> to <code>gold_key</code>. On the key, add a <code>Pickup</code> with <b>Item Id</b> <code>gold_key</code>. Done.</p>
+  </div>
+  <div class="card">
+    <h3>Lever opens a gate</h3>
+    <p>Add a <code>SwitchInteractable</code> to the lever. In <b>On Turned On</b>, drag the gate and pick <b>Door &rsaquo; SetOpen</b>, then tick the box. Do the same in <b>On Turned Off</b> and leave the box unticked.</p>
+  </div>
+  <div class="card">
+    <h3>Hold to search</h3>
+    <p>On an <code>Interactable</code>, set <b>Hold Duration</b> to <code>2</code> and tick <b>One Shot</b>. Use <b>On Interact</b> to show a hidden item (<b>GameObject &rsaquo; SetActive</b>, ticked).</p>
+  </div>
+  <div class="card">
+    <h3>Talk to an NPC</h3>
+    <p>Add an <code>Interactable</code> with the prompt "Talk". In <b>On Interact</b>, pick your dialogue tool's "start conversation" method.</p>
+  </div>
+  <div class="card">
+    <h3>Glow when looked at</h3>
+    <p>Add <code>InteractableHighlight</code> next to any interactable. It tints the object while you look at it.</p>
+  </div>
+  <div class="card">
+    <h3>Use a different key</h3>
+    <p>On the player's <code>Interactor</code>, change <b>Key</b> to F, Space, a mouse button, or another key.</p>
+  </div>
+</div>
+
+<h3>Words you'll see</h3>
+<div class="table"><table>
+  <tr><th>Word</th><th>Meaning</th></tr>
+  <tr><td>Component</td><td>A building block you add to an object in the Inspector (<b>Add Component</b>).</td></tr>
+  <tr><td>Collider</td><td>An invisible shape that lets the game "touch" or "see" an object. Interactables need one.</td></tr>
+  <tr><td>Prefab</td><td>A saved, reusable object you can drop into any scene.</td></tr>
+  <tr><td>Layer</td><td>A tag-like group for objects. Used to choose what the player can interact with.</td></tr>
+  <tr><td>Key Id</td><td>Any text name, like <code>red_key</code>. Pickups give it and doors check for it.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="components">Components</h2>
+
+<h3>Interactor <span class="badge">on the player</span></h3>
+<div class="table"><table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td>Mode</td><td><b>Camera Raycast</b>: aim at things (first and third person). <b>Sphere Closest In Front</b>: nearest thing in front of you (top-down).</td></tr>
+  <tr><td>Max Distance</td><td>How far the player can reach.</td></tr>
+  <tr><td>Cast Radius</td><td>Above 0 makes aiming more forgiving.</td></tr>
+  <tr><td>Layer Mask</td><td>Which layers can be interacted with. Leave the player's own layer out.</td></tr>
+  <tr><td>Key</td><td>The interact button.</td></tr>
+</table></div>
+
+<h3>Interactable <span class="badge">on objects</span></h3>
+<div class="table"><table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td>Prompt / Locked Prompt</td><td>Text shown on screen, and the text shown when a key is missing.</td></tr>
+  <tr><td>Hold Duration</td><td>0 means a single press. Above 0, the player holds the key for that many seconds.</td></tr>
+  <tr><td>One Shot / Cooldown</td><td>Use only once, or wait this many seconds between uses.</td></tr>
+  <tr><td>Required Key Id</td><td>Locked until the player has this key. <b>Consume Key</b> takes the key away.</td></tr>
+  <tr><td>Max Distance</td><td>Shorter reach for this object only (0 = player's reach).</td></tr>
+  <tr><td>Events</td><td>On Interact, On Focus, On Unfocus, On Interact Failed.</td></tr>
+</table></div>
+
+<h3>Ready-made interactables</h3>
+<div class="table"><table>
+  <tr><th>Component</th><th>What it does</th></tr>
+  <tr><td>Door</td><td>Rotates or slides open. Build it closed and put the pivot on the hinge. Events: On Opened, On Closed.</td></tr>
+  <tr><td>Pickup</td><td>Picked up and removed. Gives its <b>Item Id</b> as a key. Event: On Picked Up. From code, use <code>Interactor.ItemPickedUp</code>.</td></tr>
+  <tr><td>SwitchInteractable</td><td>Lever or button. Toggle or Momentary, with an optional moving handle. Events: On Turned On, On Turned Off.</td></tr>
+</table></div>
+
+<h3>Helpers</h3>
+<div class="table"><table>
+  <tr><th>Component</th><th>What it does</th></tr>
+  <tr><td>InteractionPromptUI</td><td>Shows <code>[E] Open door</code>, a hold ring and a crosshair. You can assign your own UI pieces instead.</td></tr>
+  <tr><td>InteractableHighlight</td><td>Tints the object while focused, without copying materials.</td></tr>
+  <tr><td>KeyRing</td><td>The player's collected key ids. Added automatically.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="code">For programmers</h2>
+
+<h3>Make your own interactable</h3>
+<pre><code>using Conquerror.Interaction;
+
+public class Radio : Interactable
+{
+    bool playing;
+
+    public override string GetPrompt(Interactor interactor)
+    {
+        return playing ? "Turn off radio" : "Turn on radio";
+    }
+
+    protected override void HandleInteract(Interactor interactor)
+    {
+        playing = !playing;
+    }
+}</code></pre>
+<p>If you'd rather not inherit, implement <code>IInteractable</code> on any component instead.</p>
+
+<h3>Listen from code</h3>
+<pre><code>interactor.Interacted += target =&gt; Debug.Log("Used " + target);
+interactor.ItemPickedUp += (itemId, pickup) =&gt; inventory.Add(itemId);</code></pre>
+<p><code>Interactor</code> events: <code>FocusChanged</code>, <code>Interacted</code>, <code>InteractFailed</code>, <code>HoldProgressChanged</code>, <code>ItemPickedUp</code>. <code>Interactable</code> events: <code>Interacted</code>, <code>FocusGained</code>, <code>FocusLost</code>, <code>InteractFailed</code>.</p>
+
+<h3>Custom input</h3>
+<p>Implement <code>IInteractionInput</code> (<code>InteractPressed</code>, <code>InteractHeld</code>, <code>InteractLabel</code>) and call <code>interactor.SetInput(yourInput)</code>.</p>
+<p>If the Input System package is on, the Interactor picks it up by itself. Otherwise it uses the old Input Manager. You don&#39;t have to register anything.</p>
+
+<h3>Fast Enter Play Mode</h3>
+<p>Unity 6.6 projects skip domain reload by default, so static variables keep their values between Play sessions. The runtime code has no static state, and every event lives on a component, so nothing carries over from one Play session to the next. Your own scripts should follow the same rule: subscribe in <code>OnEnable</code> and unsubscribe in <code>OnDisable</code>.</p>
+
+<h3>Not included on purpose</h3>
+<p>Inventory, saving and quests. Connect your own systems through <code>KeyRing</code> and <code>Interactor.ItemPickedUp</code>.</p>
+</section>
+
+<section>
+<h2 id="faq">Troubleshooting</h2>
+<div class="table"><table>
+  <tr><th>Problem</th><th>Fix</th></tr>
+  <tr><td>No prompt appears</td><td>The object needs a collider, must be within reach, and its layer must be in the Interactor's Layer Mask.</td></tr>
+  <tr><td>Prompt text is blank</td><td>Import TMP Essential Resources (see Quick start).</td></tr>
+  <tr><td>Third person: ray hits my player</td><td>Put the player on its own layer and remove that layer from Layer Mask.</td></tr>
+  <tr><td>A trigger zone blocks interaction</td><td>Remove the zone's layer from Layer Mask.</td></tr>
+  <tr><td>Objects look pink</td><td>The demo materials don&#39;t match your render pipeline. Use <b>Window &rsaquo; Rendering &rsaquo; Render Pipeline Converter</b>, or set the materials in <code>Demo/Materials</code> to your pipeline&#39;s Lit shader.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="changes">What&#39;s changed</h2>
+<p>If you used the earlier version from GitHub, here&#39;s what moved.</p>
+<div class="table"><table>
+  <tr><th>Before</th><th>Now</th></tr>
+  <tr><td><code>Pickup.ItemPickedUp</code> (static)</td><td><code>interactor.ItemPickedUp</code> on the player. The second argument is now the <code>Pickup</code>, not the <code>Interactor</code>.</td></tr>
+  <tr><td><code>InteractionInputProvider.InputSystemFactory</code></td><td>Removed. The Input System is found by itself. For custom input, call <code>interactor.SetInput</code>.</td></tr>
+  <tr><td><b>Conquerror &rsaquo; Interaction</b> menu</td><td>Removed: Build Demo Scene, Open Demo Scene and Validate Setup. The demo scene, prefabs and materials ship ready to use. Open <code>Demo/InteractionDemo.unity</code> directly.</td></tr>
+  <tr><td>Prompt ring sprite shared through a static cache</td><td>Each <code>InteractionPromptUI</code> makes its own and cleans it up when it&#39;s destroyed.</td></tr>
+</table></div>
+</section>
+
+<section>
+<h2 id="learn">Learn more</h2>
+<p>These are the ideas this system is built on. Each link is a short official page.</p>
+
+<h3>Start here (no coding needed)</h3>
+<ul>
+  <li><a href="https://learn.unity.com/pathway/unity-essentials">Unity Essentials</a>: free beginner course covering the editor, objects and components</li>
+  <li><a href="https://docs.unity3d.com/Manual/Prefabs.html">Prefabs</a>: reusable objects</li>
+  <li><a href="https://docs.unity3d.com/Manual/UnityEvents.html">UnityEvents</a>: the event slots used in the no-code guide</li>
+  <li><a href="https://docs.unity3d.com/Manual/Layers.html">Layers</a>: grouping objects so the game can tell them apart</li>
+</ul>
+
+<h3>Core concepts</h3>
+<div class="table"><table>
+  <tr><th>Concept</th><th>Where it's used</th><th>Read</th></tr>
+  <tr><td>Raycasting</td><td>Finding what the player looks at</td><td><a href="https://docs.unity3d.com/ScriptReference/Physics.Raycast.html">Physics.Raycast</a>, <a href="https://docs.unity3d.com/ScriptReference/Physics.SphereCast.html">SphereCast</a></td></tr>
+  <tr><td>Layer masks</td><td>Choosing what can be hit</td><td><a href="https://docs.unity3d.com/ScriptReference/LayerMask.html">LayerMask</a></td></tr>
+  <tr><td>Interfaces</td><td><code>IInteractable</code>, <code>IInteractionInput</code></td><td><a href="https://learn.microsoft.com/dotnet/csharp/fundamentals/types/interfaces">C# interfaces</a></td></tr>
+  <tr><td>Inheritance</td><td><code>Door</code> and <code>Pickup</code> extend <code>Interactable</code></td><td><a href="https://learn.microsoft.com/dotnet/csharp/fundamentals/object-oriented/inheritance">C# inheritance</a></td></tr>
+  <tr><td>C# events</td><td><code>Interacted</code>, <code>FocusChanged</code></td><td><a href="https://learn.microsoft.com/dotnet/csharp/programming-guide/events/">C# events</a></td></tr>
+  <tr><td>Script lifecycle</td><td><code>Awake</code>, <code>OnEnable</code>, <code>Update</code></td><td><a href="https://docs.unity3d.com/Manual/ExecutionOrder.html">Order of execution</a></td></tr>
+  <tr><td>Material property blocks</td><td>Highlighting without copying materials</td><td><a href="https://docs.unity3d.com/ScriptReference/MaterialPropertyBlock.html">MaterialPropertyBlock</a></td></tr>
+  <tr><td>Input System</td><td>Reading keys, mouse and gamepad</td><td><a href="https://docs.unity3d.com/Packages/com.unity.inputsystem@1.18/manual/index.html">Input System manual</a></td></tr>
+  <tr><td>Assembly definitions</td><td>The <code>.asmdef</code> files that keep compile times fast</td><td><a href="https://docs.unity3d.com/Manual/ScriptingAssemblies.html">Script assemblies</a></td></tr>
+  <tr><td>Character Controller</td><td>Demo player movement</td><td><a href="https://docs.unity3d.com/ScriptReference/CharacterController.html">CharacterController</a></td></tr>
+</table></div>
+
+<h3>Next steps</h3>
+<ul>
+  <li><a href="https://learn.unity.com/pathway/junior-programmer">Junior Programmer</a>: free course for learning C# in Unity</li>
+  <li>Read <code>Runtime/Core/Interactor.cs</code>. It's under 300 lines and shows the whole detect-focus-interact loop.</li>
+</ul>
+</section>
+
+<footer>
+  Interaction System by Conquerror &middot; <a href="https://github.com/LoGinto/InteractiveSystemForUnity">GitHub</a>
+</footer>
+
+</div>
+</body>
+</html>

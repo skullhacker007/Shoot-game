@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: b85c28c933a22a227a65b13dee42acbc
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/LockedDoor.prefab
+  uploadId: 1044128

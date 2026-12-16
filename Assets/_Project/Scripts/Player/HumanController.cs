@@ -1,0 +1,831 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// <summary>
+/// Flexible third-person character controller supporting Standing, Crouching ('C'), Prone/Sleep ('X'),
+/// auto-detected Swimming in Flooded Grounds water, 8-directional strafing when aiming firearms,
+/// and natural posture/limb articulation via Animator IK and LateUpdate bone layering.
+/// </summary>
+[DefaultExecutionOrder(15)]
+[RequireComponent(typeof(Animator))]
+[RequireComponent(typeof(CharacterController))]
+public class HumanController : MonoBehaviour
+{
+    public enum StanceMode
+    {
+        Standing = 0,
+        Crouching = 1,
+        Prone = 2,
+        Swimming = 3,
+    }
+
+    [Header("Movement Speeds")]
+    [SerializeField] private float walkSpeed = 1.6f;
+    [SerializeField] private float runSpeed = 3.8f;
+    [SerializeField] private float sprintSpeed = 6.2f;
+    [SerializeField] private float crouchSpeed = 2.0f;
+    [SerializeField] private float crouchRunSpeed = 2.9f;
+    [SerializeField] private float proneSpeed = 1.15f;
+    [SerializeField] private float swimSpeed = 1.65f;
+    [SerializeField] private float fastSwimSpeed = 2.45f;
+
+    [Header("Rotation & Jump")]
+    [SerializeField] private float turnSpeed = 640f;
+    [SerializeField] private float aimTurnSpeed = 1080f;
+    [SerializeField] private float jumpHeight = 1.2f;
+    [SerializeField] private float gravity = -18f;
+
+    [Tooltip("How quickly the locomotion animation blends to a new velocity.")]
+    [SerializeField] private float speedDampTime = 0.08f;
+
+    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+    private static readonly int MoveXHash = Animator.StringToHash("MoveX");
+    private static readonly int MoveZHash = Animator.StringToHash("MoveZ");
+    private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
+    private static readonly int JumpHash = Animator.StringToHash("Jump");
+    private static readonly int TalkHash = Animator.StringToHash("Talk");
+    private static readonly int AttackHash = Animator.StringToHash("Attack");
+
+    private Animator animator;
+    private CharacterController controller;
+    private PlayerWeapons playerWeapons;
+
+    // Cached humanoid bones for clean Prone ('X'), Crouch ('C'), Running, and Swimming poses.
+    private Transform hipsBone;
+    private Transform spineBone;
+    private Transform chestBone;
+    private Transform upperChestBone;
+    private Transform neckBone;
+    private Transform headBone;
+    private Transform leftUpperArm;
+    private Transform leftForeArm;
+    private Transform leftHand;
+    private Transform leftMiddleProximal;
+    private Transform rightUpperArm;
+    private Transform rightForeArm;
+    private Transform rightHand;
+    private Transform rightMiddleProximal;
+    private Transform leftUpperLeg;
+    private Transform leftLowerLeg;
+    private Transform leftFoot;
+    private Transform rightUpperLeg;
+    private Transform rightLowerLeg;
+    private Transform rightFoot;
+
+    private StanceMode currentStance = StanceMode.Standing;
+    private float verticalVelocity;
+    private bool jumpedThisFrame;
+    private float airborneTime;
+    private float swimPhase;
+    private float crawlPhase;
+    private float nextSwimSplashTime;
+    private float crouchBlend;
+    private float proneBlend;
+    private float proneBellyBlend;
+    private float swimBlend;
+    private float runUprightBlend;
+    private float activeWaterSurfaceY;
+    private Vector3 currentPlanarVelocity;
+
+    public StanceMode CurrentStance => currentStance;
+    public bool IsCrouching => currentStance == StanceMode.Crouching;
+    public bool IsProne => currentStance == StanceMode.Prone;
+    public bool IsSwimming => currentStance == StanceMode.Swimming;
+    public bool IsSprinting { get; private set; }
+    public float CurrentSpeed { get; private set; }
+
+    public float CameraFocusHeight
+    {
+        get
+        {
+            float baseH = 1.48f;
+            baseH = Mathf.Lerp(baseH, 1.12f, crouchBlend);
+            baseH = Mathf.Lerp(baseH, 0.48f, proneBlend);
+            baseH = Mathf.Lerp(baseH, 1.22f, swimBlend);
+            return baseH;
+        }
+    }
+
+    public float ShoulderOffsetY => Mathf.Lerp(0f, -0.31f, crouchBlend) + Mathf.Lerp(0f, -0.96f, proneBlend);
+
+    private void Awake()
+    {
+        animator = GetComponent<Animator>();
+        controller = GetComponent<CharacterController>();
+        playerWeapons = GetComponent<PlayerWeapons>();
+
+        animator.applyRootMotion = false;
+        CacheHumanoidBones();
+        ApplyControllerDimensions(1.8f, 0.3f);
+    }
+
+    private void CacheHumanoidBones()
+    {
+        if (animator == null || !animator.isHuman)
+        {
+            return;
+        }
+
+        hipsBone = animator.GetBoneTransform(HumanBodyBones.Hips);
+        spineBone = animator.GetBoneTransform(HumanBodyBones.Spine);
+        chestBone = animator.GetBoneTransform(HumanBodyBones.Chest);
+        upperChestBone = animator.GetBoneTransform(HumanBodyBones.UpperChest);
+        neckBone = animator.GetBoneTransform(HumanBodyBones.Neck);
+        headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+        leftUpperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        leftForeArm = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+        leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+        leftMiddleProximal = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+        rightUpperArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        rightForeArm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+        rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+        rightMiddleProximal = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+        leftUpperLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+        leftLowerLeg = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+        leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+        rightUpperLeg = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+        rightLowerLeg = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+        rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+    }
+
+    private void Update()
+    {
+        float dt = Time.deltaTime;
+        if (dt <= 0f)
+        {
+            return;
+        }
+
+        Keyboard keyboard = Keyboard.current;
+        Mouse mouse = Mouse.current;
+
+        UpdateWaterAndStance(keyboard, dt);
+        UpdateColliderForStance(dt);
+
+        bool grounded = CheckGrounded(allowSlopeSnap: true);
+        jumpedThisFrame = false;
+
+        Vector3 moveInput = keyboard != null ? ReadMoveInput(keyboard) : Vector3.zero;
+        Vector3 moveDirection = ToCameraRelativeDirection(moveInput);
+        bool moving = moveDirection.sqrMagnitude > 0.01f;
+
+        bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
+        IsSprinting = currentStance == StanceMode.Standing && moving && shiftHeld;
+
+        bool aimStrafeMode = !IsSprinting &&
+                             currentStance != StanceMode.Swimming &&
+                             playerWeapons != null &&
+                             playerWeapons.IsHoldingFirearm;
+
+        if (keyboard != null)
+        {
+            if (keyboard.spaceKey.wasPressedThisFrame)
+            {
+                if (currentStance == StanceMode.Prone || currentStance == StanceMode.Crouching)
+                {
+                    if (CanStandUp())
+                    {
+                        currentStance = StanceMode.Standing;
+                    }
+                }
+                else if (currentStance == StanceMode.Standing && grounded)
+                {
+                    StartJump();
+                    grounded = false;
+                }
+            }
+
+            if (keyboard.tKey.wasPressedThisFrame && currentStance != StanceMode.Prone && currentStance != StanceMode.Swimming)
+            {
+                animator.SetTrigger(TalkHash);
+            }
+        }
+
+        if (mouse != null &&
+            mouse.leftButton.wasPressedThisFrame &&
+            currentStance != StanceMode.Swimming &&
+            currentStance != StanceMode.Prone &&
+            (playerWeapons == null || !playerWeapons.IsHoldingFirearm))
+        {
+            animator.SetTrigger(AttackHash);
+        }
+
+        float targetSpeed = 0f;
+        Vector3 worldVelocity = Vector3.zero;
+
+        if (moving)
+        {
+            moveDirection.Normalize();
+            targetSpeed = GetSpeedForStance(keyboard);
+            worldVelocity = moveDirection * targetSpeed;
+        }
+
+        CurrentSpeed = targetSpeed;
+        currentPlanarVelocity = worldVelocity;
+
+        if (aimStrafeMode)
+        {
+            Vector3 camForward = GetCameraFlatForward();
+            if (camForward.sqrMagnitude > 0.001f)
+            {
+                Quaternion aimRotation = Quaternion.LookRotation(camForward);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, aimRotation, aimTurnSpeed * dt);
+            }
+        }
+        else if (moving)
+        {
+            Quaternion moveRotation = Quaternion.LookRotation(moveDirection);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, moveRotation, turnSpeed * dt);
+        }
+
+        if (currentStance == StanceMode.Swimming)
+        {
+            UpdateSwimMotion(keyboard, worldVelocity, targetSpeed, dt);
+            grounded = false;
+            airborneTime = 0f;
+        }
+        else
+        {
+            if (grounded && !jumpedThisFrame && verticalVelocity <= 0f)
+            {
+                // Keep feet planted cleanly when running/sprinting down hills so slope bumps don't trigger Fall01.
+                verticalVelocity = -Mathf.Max(4.5f, worldVelocity.magnitude * 1.2f);
+            }
+            else
+            {
+                verticalVelocity += gravity * dt;
+            }
+
+            controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
+
+            if (!jumpedThisFrame)
+            {
+                grounded = CheckGrounded(allowSlopeSnap: true);
+                if (!grounded && transform.position.y <= 0.001f && verticalVelocity <= 0f && !HasGroundBelow())
+                {
+                    Vector3 pos = transform.position;
+                    pos.y = 0f;
+                    transform.position = pos;
+                    verticalVelocity = 0f;
+                    grounded = true;
+                }
+            }
+
+            airborneTime = grounded ? 0f : airborneTime + dt;
+        }
+
+        if (currentStance == StanceMode.Prone && moving)
+        {
+            crawlPhase += dt * (2.6f + targetSpeed * 2.2f);
+        }
+
+        // Convert world velocity to character-local axes; keep base locomotion idle while Swimming/Prone so legs don't walk.
+        bool suppressWalkCycles = currentStance == StanceMode.Swimming || currentStance == StanceMode.Prone;
+        Vector3 animLocalVel = suppressWalkCycles ? Vector3.zero : transform.InverseTransformDirection(worldVelocity);
+        float animSpeed = suppressWalkCycles ? 0f : targetSpeed;
+        bool animGrounded = currentStance == StanceMode.Swimming || grounded || (!jumpedThisFrame && airborneTime < 0.18f);
+
+        float targetRunUpright = (currentStance == StanceMode.Standing && animGrounded && targetSpeed > walkSpeed + 0.2f)
+            ? Mathf.InverseLerp(walkSpeed + 0.2f, sprintSpeed, targetSpeed)
+            : 0f;
+        runUprightBlend = Mathf.MoveTowards(runUprightBlend, targetRunUpright, 8f * dt);
+
+        animator.SetBool(IsGroundedHash, animGrounded);
+        animator.SetFloat(SpeedHash, animSpeed, speedDampTime, dt);
+        animator.SetFloat(MoveXHash, animLocalVel.x, speedDampTime, dt);
+        animator.SetFloat(MoveZHash, animLocalVel.z, speedDampTime, dt);
+    }
+
+    private void UpdateWaterAndStance(Keyboard keyboard, float dt)
+    {
+        bool inDeepWater = FloodedGroundsBackground.IsDeepWaterAt(transform.position, out float waterSurfaceY);
+        activeWaterSurfaceY = waterSurfaceY;
+
+        if (inDeepWater)
+        {
+            if (currentStance != StanceMode.Swimming)
+            {
+                currentStance = StanceMode.Swimming;
+                verticalVelocity = 0f;
+                GameAudio.PlayWaterSplash(transform.position, true);
+            }
+        }
+        else if (currentStance == StanceMode.Swimming)
+        {
+            float surfaceY = FloodedGroundsBackground.SampleSurfaceBelow(transform.position + Vector3.up * 0.6f).y;
+            if (!FloodedGroundsBackground.HasWater || surfaceY >= waterSurfaceY - 0.55f)
+            {
+                currentStance = StanceMode.Standing;
+            }
+        }
+
+        if (keyboard != null && currentStance != StanceMode.Swimming)
+        {
+            if (keyboard.cKey.wasPressedThisFrame)
+            {
+                if (currentStance == StanceMode.Crouching)
+                {
+                    if (CanStandUp())
+                    {
+                        currentStance = StanceMode.Standing;
+                    }
+                }
+                else
+                {
+                    currentStance = StanceMode.Crouching;
+                }
+            }
+            else if (keyboard.xKey.wasPressedThisFrame)
+            {
+                if (currentStance == StanceMode.Prone)
+                {
+                    if (CanStandUp())
+                    {
+                        currentStance = StanceMode.Standing;
+                    }
+                }
+                else
+                {
+                    currentStance = StanceMode.Prone;
+                }
+            }
+        }
+
+        float blendRate = 9f * dt;
+        crouchBlend = Mathf.MoveTowards(crouchBlend, currentStance == StanceMode.Crouching ? 1f : 0f, blendRate);
+        proneBlend = Mathf.MoveTowards(proneBlend, currentStance == StanceMode.Prone ? 1f : 0f, blendRate);
+        swimBlend = Mathf.MoveTowards(swimBlend, currentStance == StanceMode.Swimming ? 1f : 0f, blendRate);
+
+        bool wantsBelly = (playerWeapons != null && playerWeapons.IsHoldingFirearm) || currentPlanarVelocity.sqrMagnitude > 0.04f;
+        proneBellyBlend = Mathf.MoveTowards(proneBellyBlend, wantsBelly ? 1f : 0f, 6f * dt);
+    }
+
+    private void UpdateSwimMotion(Keyboard keyboard, Vector3 worldVelocity, float targetSpeed, float dt)
+    {
+        FloodedGroundsBackground.IsDeepWaterAt(transform.position, out float waterSurfaceY);
+        activeWaterSurfaceY = waterSurfaceY;
+        float targetY = waterSurfaceY - 0.92f;
+
+        if (keyboard != null)
+        {
+            if (keyboard.spaceKey.isPressed)
+            {
+                targetY = waterSurfaceY - 0.68f;
+            }
+            else if (keyboard.cKey.isPressed)
+            {
+                targetY = waterSurfaceY - 1.25f;
+            }
+        }
+
+        float buoyancyVel = (targetY - transform.position.y) * 4.5f;
+        verticalVelocity = Mathf.Clamp(buoyancyVel, -3.2f, 3.2f);
+
+        controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
+
+        swimPhase += dt * (targetSpeed > 0.2f ? (2.4f + targetSpeed * 1.15f) : 1.7f);
+        if (targetSpeed > 0.3f && Time.time >= nextSwimSplashTime)
+        {
+            nextSwimSplashTime = Time.time + Mathf.Lerp(0.85f, 0.52f, Mathf.Clamp01(targetSpeed / fastSwimSpeed));
+            GameAudio.PlayWaterSplash(transform.position + Vector3.up * 0.8f, false);
+        }
+    }
+
+    private void UpdateColliderForStance(float dt)
+    {
+        float targetHeight = currentStance switch
+        {
+            StanceMode.Crouching => 1.15f,
+            StanceMode.Prone => 0.52f,
+            StanceMode.Swimming => 1.05f,
+            _ => 1.8f,
+        };
+        float targetRadius = currentStance == StanceMode.Prone ? 0.26f : 0.30f;
+
+        float h = Mathf.MoveTowards(controller.height, targetHeight, 4.5f * dt);
+        float r = Mathf.MoveTowards(controller.radius, targetRadius, 1.5f * dt);
+        ApplyControllerDimensions(h, r);
+    }
+
+    private void ApplyControllerDimensions(float height, float radius)
+    {
+        controller.height = height;
+        controller.radius = radius;
+        controller.center = new Vector3(0f, height * 0.5f, 0f);
+        controller.stepOffset = currentStance == StanceMode.Standing ? 0.3f : 0.18f;
+        controller.skinWidth = 0.05f;
+    }
+
+    private bool CanStandUp()
+    {
+        Vector3 origin = transform.position + Vector3.up * controller.height;
+        return !Physics.SphereCast(origin, 0.25f, Vector3.up, out _, 0.65f, ~0, QueryTriggerInteraction.Ignore);
+    }
+
+    private void OnAnimatorIK(int layerIndex)
+    {
+        if (layerIndex != 0 || animator == null)
+        {
+            return;
+        }
+
+        if (crouchBlend > 0.01f)
+        {
+            animator.SetIKHintPositionWeight(AvatarIKHint.LeftKnee, crouchBlend * 0.45f);
+            animator.SetIKHintPositionWeight(AvatarIKHint.RightKnee, crouchBlend * 0.45f);
+            animator.SetIKHintPosition(AvatarIKHint.LeftKnee, transform.TransformPoint(new Vector3(-0.20f, 0.48f, 0.56f)));
+            animator.SetIKHintPosition(AvatarIKHint.RightKnee, transform.TransformPoint(new Vector3(0.20f, 0.48f, 0.56f)));
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (hipsBone == null)
+        {
+            CacheHumanoidBones();
+        }
+
+        if (crouchBlend > 0.01f)
+        {
+            ApplyCrouchPose();
+        }
+
+        if (proneBlend > 0.01f)
+        {
+            ApplyProneOrSleepPose();
+        }
+        else if (swimBlend > 0.01f)
+        {
+            ApplySwimPose();
+        }
+        else if (runUprightBlend > 0.01f && crouchBlend < 0.05f)
+        {
+            ApplyRunningPosture();
+        }
+    }
+
+    private void ApplyRunningPosture()
+    {
+        // Straighten the excessive forward lean in running/sprinting clips into a natural upright athletic running posture.
+        float uprightDeg = -13f * runUprightBlend;
+        if (upperChestBone != null)
+        {
+            if (spineBone != null) spineBone.rotation = Quaternion.AngleAxis(uprightDeg * 0.35f, transform.right) * spineBone.rotation;
+            if (chestBone != null) chestBone.rotation = Quaternion.AngleAxis(uprightDeg * 0.35f, transform.right) * chestBone.rotation;
+            upperChestBone.rotation = Quaternion.AngleAxis(uprightDeg * 0.30f, transform.right) * upperChestBone.rotation;
+        }
+        else
+        {
+            if (spineBone != null) spineBone.rotation = Quaternion.AngleAxis(uprightDeg * 0.50f, transform.right) * spineBone.rotation;
+            if (chestBone != null) chestBone.rotation = Quaternion.AngleAxis(uprightDeg * 0.50f, transform.right) * chestBone.rotation;
+        }
+
+        if (headBone != null)
+        {
+            headBone.rotation = Quaternion.AngleAxis(-2.5f * runUprightBlend, transform.right) * headBone.rotation;
+        }
+    }
+
+    private void ApplyCrouchPose()
+    {
+        if (hipsBone == null)
+        {
+            return;
+        }
+
+        float moveScale = Mathf.Lerp(1f, 0.78f, Mathf.Clamp01(CurrentSpeed / crouchSpeed));
+
+        if (spineBone != null)
+        {
+            spineBone.rotation = Quaternion.AngleAxis(14f * crouchBlend, transform.right) * spineBone.rotation;
+        }
+        if (chestBone != null)
+        {
+            chestBone.rotation = Quaternion.AngleAxis(6f * crouchBlend, transform.right) * chestBone.rotation;
+        }
+        if (headBone != null)
+        {
+            headBone.rotation = Quaternion.AngleAxis(-16f * crouchBlend, transform.right) * headBone.rotation;
+        }
+
+        float thighPitch = -56f * crouchBlend * moveScale;
+        float shinPitch = 98f * crouchBlend * moveScale;
+        float footPitch = -36f * crouchBlend * moveScale;
+        float kneeFlare = 8f * crouchBlend;
+
+        if (leftUpperLeg != null)
+        {
+            leftUpperLeg.rotation = Quaternion.AngleAxis(thighPitch, transform.right)
+                                  * Quaternion.AngleAxis(kneeFlare, transform.forward)
+                                  * leftUpperLeg.rotation;
+        }
+        if (rightUpperLeg != null)
+        {
+            rightUpperLeg.rotation = Quaternion.AngleAxis(thighPitch, transform.right)
+                                   * Quaternion.AngleAxis(-kneeFlare, transform.forward)
+                                   * rightUpperLeg.rotation;
+        }
+        if (leftLowerLeg != null) leftLowerLeg.rotation = Quaternion.AngleAxis(shinPitch, transform.right) * leftLowerLeg.rotation;
+        if (rightLowerLeg != null) rightLowerLeg.rotation = Quaternion.AngleAxis(shinPitch, transform.right) * rightLowerLeg.rotation;
+        if (leftFoot != null) leftFoot.rotation = Quaternion.AngleAxis(footPitch, transform.right) * leftFoot.rotation;
+        if (rightFoot != null) rightFoot.rotation = Quaternion.AngleAxis(footPitch, transform.right) * rightFoot.rotation;
+
+        // Keep feet planted cleanly on the ground surface so crotch and legs never sink underground.
+        if (leftFoot != null && rightFoot != null)
+        {
+            float lowestAnkleY = Mathf.Min(leftFoot.position.y, rightFoot.position.y);
+            float groundAnkleY = transform.position.y + 0.09f;
+            float lift = groundAnkleY - lowestAnkleY;
+            if (lift > 0f || crouchBlend > 0.9f)
+            {
+                Vector3 hipsPos = hipsBone.position;
+                hipsPos.y += lift;
+                hipsBone.position = hipsPos;
+            }
+        }
+    }
+
+    private void ApplyProneOrSleepPose()
+    {
+        if (hipsBone == null)
+        {
+            return;
+        }
+
+        bool isAimingFirearm = playerWeapons != null && playerWeapons.IsHoldingFirearm;
+        bool moving = currentPlanarVelocity.sqrMagnitude > 0.04f;
+
+        Vector3 hipsPos = hipsBone.position;
+        float floorPelvisY = transform.position.y + 0.135f;
+        hipsPos.y = Mathf.Lerp(hipsPos.y, floorPelvisY, proneBlend);
+        hipsBone.position = hipsPos;
+
+        // SpineProxy runs at order 0 before HumanController (order 15), so rotating hipsBone pitches the ENTIRE body + legs flat to the floor.
+        float targetPelvisPitch = Mathf.Lerp(-88f, isAimingFirearm ? 80f : 86f, proneBellyBlend);
+        float relaxedSideRoll = Mathf.Lerp(2f, 0f, proneBellyBlend);
+
+        hipsBone.rotation = Quaternion.AngleAxis(targetPelvisPitch * proneBlend, transform.right)
+                          * Quaternion.AngleAxis(relaxedSideRoll * proneBlend, transform.forward)
+                          * hipsBone.rotation;
+
+        if (proneBellyBlend < 0.5f)
+        {
+            // Full flat ground sleep posture: natural resting head, shoulders, elbows, hands, and legs along the ground.
+            float sleepW = proneBlend * (1f - proneBellyBlend * 2f);
+            if (spineBone != null) spineBone.rotation = Quaternion.AngleAxis(-2f * sleepW, transform.right) * spineBone.rotation;
+            if (chestBone != null) chestBone.rotation = Quaternion.AngleAxis(-2f * sleepW, transform.right) * chestBone.rotation;
+            if (headBone != null)
+            {
+                // Keep head resting back comfortably on the ground instead of lifting/twisting sideways.
+                headBone.rotation = Quaternion.AngleAxis(-6f * sleepW, transform.right)
+                                  * Quaternion.AngleAxis(8f * sleepW, transform.forward)
+                                  * headBone.rotation;
+            }
+            if (leftUpperLeg != null) leftUpperLeg.rotation = Quaternion.AngleAxis(-3f * sleepW, transform.right) * Quaternion.AngleAxis(-4f * sleepW, transform.up) * leftUpperLeg.rotation;
+            if (leftLowerLeg != null) leftLowerLeg.rotation = Quaternion.AngleAxis(6f * sleepW, transform.right) * leftLowerLeg.rotation;
+            if (rightUpperLeg != null) rightUpperLeg.rotation = Quaternion.AngleAxis(-2f * sleepW, transform.right) * Quaternion.AngleAxis(4f * sleepW, transform.up) * rightUpperLeg.rotation;
+            if (rightLowerLeg != null) rightLowerLeg.rotation = Quaternion.AngleAxis(4f * sleepW, transform.right) * rightLowerLeg.rotation;
+
+            Vector3 sleepUpperL = transform.TransformDirection(new Vector3(-0.30f, -0.18f, 0.94f)).normalized;
+            Vector3 sleepUpperR = transform.TransformDirection(new Vector3(0.32f, -0.18f, 0.93f)).normalized;
+            Vector3 sleepForeL = transform.TransformDirection(new Vector3(-0.18f, -0.10f, 0.98f)).normalized;
+            Vector3 sleepForeR = transform.TransformDirection(new Vector3(0.24f, -0.10f, 0.96f)).normalized;
+            Vector3 sleepHandL = transform.TransformDirection(new Vector3(-0.14f, -0.14f, 0.98f)).normalized;
+            Vector3 sleepHandR = transform.TransformDirection(new Vector3(0.20f, -0.14f, 0.97f)).normalized;
+
+            AimLimbSegment(leftUpperArm, leftForeArm, sleepUpperL, sleepW);
+            AimLimbSegment(rightUpperArm, rightForeArm, sleepUpperR, sleepW);
+            AimLimbSegment(leftForeArm, leftHand, sleepForeL, sleepW);
+            AimLimbSegment(rightForeArm, rightHand, sleepForeR, sleepW);
+            AimLimbSegment(leftHand, leftMiddleProximal, sleepHandL, sleepW);
+            AimLimbSegment(rightHand, rightMiddleProximal, sleepHandR, sleepW);
+            return;
+        }
+
+        // Belly crawl / tactical prone aiming posture.
+        float bellyW = proneBlend * Mathf.Clamp01((proneBellyBlend - 0.5f) * 2f);
+        if (spineBone != null)
+        {
+            float chestLift = isAimingFirearm ? -14f : -6f;
+            spineBone.rotation = Quaternion.AngleAxis(chestLift * bellyW, transform.right) * spineBone.rotation;
+        }
+        if (chestBone != null) chestBone.rotation = Quaternion.AngleAxis(-8f * bellyW, transform.right) * chestBone.rotation;
+        if (headBone != null) headBone.rotation = Quaternion.AngleAxis(-26f * bellyW, transform.right) * headBone.rotation;
+
+        float crawl = moving ? Mathf.Sin(crawlPhase) * 16f : 0f;
+        if (leftUpperLeg != null) leftUpperLeg.rotation = Quaternion.AngleAxis((4f + crawl) * bellyW, transform.right) * leftUpperLeg.rotation;
+        if (rightUpperLeg != null) rightUpperLeg.rotation = Quaternion.AngleAxis((4f - crawl) * bellyW, transform.right) * rightUpperLeg.rotation;
+        if (leftLowerLeg != null) leftLowerLeg.rotation = Quaternion.AngleAxis((moving ? 14f : 4f) * bellyW, transform.right) * leftLowerLeg.rotation;
+        if (rightLowerLeg != null) rightLowerLeg.rotation = Quaternion.AngleAxis((moving ? 14f : 4f) * bellyW, transform.right) * rightLowerLeg.rotation;
+
+        if (!isAimingFirearm)
+        {
+            float reach = moving ? Mathf.Sin(crawlPhase) * 0.28f : 0f;
+            Vector3 bellyUpperL = transform.TransformDirection(new Vector3(-0.62f, -0.14f, 0.76f + reach)).normalized;
+            Vector3 bellyUpperR = transform.TransformDirection(new Vector3(0.62f, -0.14f, 0.76f - reach)).normalized;
+            Vector3 bellyForeL = transform.TransformDirection(new Vector3(0.24f, -0.12f, 0.96f)).normalized;
+            Vector3 bellyForeR = transform.TransformDirection(new Vector3(-0.24f, -0.12f, 0.96f)).normalized;
+
+            AimLimbSegment(leftUpperArm, leftForeArm, bellyUpperL, bellyW);
+            AimLimbSegment(rightUpperArm, rightForeArm, bellyUpperR, bellyW);
+            AimLimbSegment(leftForeArm, leftHand, bellyForeL, bellyW);
+            AimLimbSegment(rightForeArm, rightHand, bellyForeR, bellyW);
+        }
+    }
+
+    private void ApplySwimPose()
+    {
+        if (hipsBone == null)
+        {
+            return;
+        }
+
+        float speedRatio = Mathf.Clamp01(currentPlanarVelocity.magnitude / swimSpeed);
+        float bob = Mathf.Sin(swimPhase * 0.75f) * 0.03f;
+
+        Vector3 hipsPos = hipsBone.position;
+        float desiredHipY = Mathf.Lerp(activeWaterSurfaceY - 0.56f, activeWaterSurfaceY - 0.19f, speedRatio) + bob;
+        hipsPos.y = Mathf.Lerp(hipsPos.y, desiredHipY, swimBlend);
+        hipsBone.position = hipsPos;
+
+        float pullLift = Mathf.Sin(swimPhase - 0.8f) * 3.5f * speedRatio;
+        float leanAngle = Mathf.Lerp(10f, 64f - pullLift, speedRatio);
+        hipsBone.rotation = Quaternion.AngleAxis(leanAngle * swimBlend, transform.right) * hipsBone.rotation;
+
+        if (spineBone != null) spineBone.rotation = Quaternion.AngleAxis(-12f * swimBlend * speedRatio, transform.right) * spineBone.rotation;
+        if (chestBone != null) chestBone.rotation = Quaternion.AngleAxis(-10f * swimBlend * speedRatio, transform.right) * chestBone.rotation;
+        if (upperChestBone != null) upperChestBone.rotation = Quaternion.AngleAxis(-8f * swimBlend * speedRatio, transform.right) * upperChestBone.rotation;
+        if (headBone != null) headBone.rotation = Quaternion.AngleAxis(Mathf.Lerp(-6f, -34f, speedRatio) * swimBlend, transform.right) * headBone.rotation;
+
+        // Compute natural treading-water scull vs. wide breaststroke arm/forearm/hand trajectories in character local space.
+        float sinP = Mathf.Sin(swimPhase);
+        float cosP = Mathf.Cos(swimPhase);
+
+        Vector3 treadUpperR = new Vector3(0.58f, -0.74f, 0.26f + sinP * 0.14f);
+        Vector3 treadUpperL = new Vector3(-0.58f, -0.74f, 0.26f - sinP * 0.14f);
+        Vector3 treadForeR = new Vector3(0.26f + cosP * 0.34f, -0.24f, 0.84f);
+        Vector3 treadForeL = new Vector3(-0.26f - cosP * 0.34f, -0.24f, 0.84f);
+
+        float strokeUx = Mathf.Max(0.20f, 0.48f + 0.44f * sinP - 0.24f * cosP);
+        float strokeUy = -0.36f + 0.32f * cosP - 0.22f * sinP;
+        float strokeUz = 0.42f + 0.56f * cosP - 0.14f * sinP;
+
+        float strokeFx = 0.18f + 0.44f * sinP - 0.06f * cosP;
+        float strokeFy = -0.22f + 0.18f * cosP - 0.34f * sinP;
+        float strokeFz = 0.18f + 0.80f * cosP - 0.25f * sinP;
+
+        Vector3 swimUpperR = new Vector3(strokeUx, strokeUy, strokeUz);
+        Vector3 swimUpperL = new Vector3(-strokeUx, strokeUy, strokeUz);
+        Vector3 swimForeR = new Vector3(strokeFx, strokeFy, strokeFz);
+        Vector3 swimForeL = new Vector3(-strokeFx, strokeFy, strokeFz);
+
+        Vector3 desiredUpperR = transform.TransformDirection(Vector3.Slerp(treadUpperR.normalized, swimUpperR.normalized, speedRatio)).normalized;
+        Vector3 desiredUpperL = transform.TransformDirection(Vector3.Slerp(treadUpperL.normalized, swimUpperL.normalized, speedRatio)).normalized;
+        Vector3 desiredForeR = transform.TransformDirection(Vector3.Slerp(treadForeR.normalized, swimForeR.normalized, speedRatio)).normalized;
+        Vector3 desiredForeL = transform.TransformDirection(Vector3.Slerp(treadForeL.normalized, swimForeL.normalized, speedRatio)).normalized;
+
+        // Angle palms smoothly with the stroke (flat/slightly downward on glide, angled back/out during pull).
+        Vector3 handPitchOffset = Vector3.Lerp(Vector3.down * 0.18f, new Vector3(0f, -0.14f - Mathf.Max(0f, sinP) * 0.20f, -0.16f * Mathf.Max(0f, -cosP)), speedRatio);
+        Vector3 desiredHandR = (desiredForeR + transform.TransformDirection(handPitchOffset + Vector3.right * (0.14f * sinP))).normalized;
+        Vector3 desiredHandL = (desiredForeL + transform.TransformDirection(handPitchOffset - Vector3.right * (0.14f * sinP))).normalized;
+
+        AimLimbSegment(leftUpperArm, leftForeArm, desiredUpperL, swimBlend);
+        AimLimbSegment(rightUpperArm, rightForeArm, desiredUpperR, swimBlend);
+        AimLimbSegment(leftForeArm, leftHand, desiredForeL, swimBlend);
+        AimLimbSegment(rightForeArm, rightHand, desiredForeR, swimBlend);
+        AimLimbSegment(leftHand, leftMiddleProximal, desiredHandL, swimBlend);
+        AimLimbSegment(rightHand, rightMiddleProximal, desiredHandR, swimBlend);
+
+        // Natural surface flutter kick extending behind torso.
+        float kick = Mathf.Sin(swimPhase * 2f) * Mathf.Lerp(10f, 20f, speedRatio);
+        if (leftUpperLeg != null) leftUpperLeg.rotation = Quaternion.AngleAxis((8f + kick) * swimBlend, transform.right) * leftUpperLeg.rotation;
+        if (rightUpperLeg != null) rightUpperLeg.rotation = Quaternion.AngleAxis((8f - kick) * swimBlend, transform.right) * rightUpperLeg.rotation;
+        if (leftLowerLeg != null) leftLowerLeg.rotation = Quaternion.AngleAxis((18f + Mathf.Max(0f, -kick) * 0.7f) * swimBlend, transform.right) * leftLowerLeg.rotation;
+        if (rightLowerLeg != null) rightLowerLeg.rotation = Quaternion.AngleAxis((18f + Mathf.Max(0f, kick) * 0.7f) * swimBlend, transform.right) * rightLowerLeg.rotation;
+    }
+
+    private static void AimLimbSegment(Transform bone, Transform childBone, Vector3 desiredWorldDir, float blendWeight)
+    {
+        if (bone == null || childBone == null || blendWeight <= 0.001f || desiredWorldDir.sqrMagnitude < 0.001f)
+        {
+            return;
+        }
+
+        Vector3 currentDir = childBone.position - bone.position;
+        if (currentDir.sqrMagnitude < 0.0001f)
+        {
+            return;
+        }
+
+        Quaternion delta = Quaternion.FromToRotation(currentDir.normalized, desiredWorldDir.normalized);
+        Quaternion targetRot = delta * bone.rotation;
+        bone.rotation = Quaternion.Slerp(bone.rotation, targetRot, blendWeight);
+    }
+
+    private bool CheckGrounded(bool allowSlopeSnap)
+    {
+        if (currentStance == StanceMode.Swimming)
+        {
+            return false;
+        }
+
+        if (controller.isGrounded)
+        {
+            return true;
+        }
+
+        if (verticalVelocity > 0.1f)
+        {
+            return false;
+        }
+
+        float probeDistance = allowSlopeSnap ? 0.28f : 0.18f;
+        Vector3 probeOrigin = transform.position + Vector3.up * (controller.radius + 0.05f);
+        if (Physics.SphereCast(probeOrigin, controller.radius * 0.9f, Vector3.down, out RaycastHit hit, probeDistance, ~0, QueryTriggerInteraction.Ignore))
+        {
+            return !allowSlopeSnap || hit.normal.y > 0.55f;
+        }
+
+        return false;
+    }
+
+    private bool HasGroundBelow()
+    {
+        return Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore);
+    }
+
+    private static Vector3 ReadMoveInput(Keyboard keyboard)
+    {
+        float x = 0f;
+        float z = 0f;
+
+        if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) x -= 1f;
+        if (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) x += 1f;
+        if (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) z -= 1f;
+        if (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed) z += 1f;
+
+        return new Vector3(x, 0f, z);
+    }
+
+    private static Vector3 GetCameraFlatForward()
+    {
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            return Vector3.forward;
+        }
+
+        Vector3 forward = cam.transform.forward;
+        forward.y = 0f;
+        return forward.sqrMagnitude > 0.001f ? forward.normalized : Vector3.forward;
+    }
+
+    private static Vector3 ToCameraRelativeDirection(Vector3 input)
+    {
+        if (input.sqrMagnitude < 0.001f)
+        {
+            return Vector3.zero;
+        }
+
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            return input;
+        }
+
+        Vector3 forward = cam.transform.forward;
+        Vector3 right = cam.transform.right;
+        forward.y = 0f;
+        right.y = 0f;
+
+        if (forward.sqrMagnitude < 0.001f || right.sqrMagnitude < 0.001f)
+        {
+            return input;
+        }
+
+        forward.Normalize();
+        right.Normalize();
+        return forward * input.z + right * input.x;
+    }
+
+    private float GetSpeedForStance(Keyboard keyboard)
+    {
+        bool shift = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+        bool ctrl = keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
+
+        return currentStance switch
+        {
+            StanceMode.Crouching => (ctrl || shift) ? crouchRunSpeed : crouchSpeed,
+            StanceMode.Prone => proneSpeed,
+            StanceMode.Swimming => shift ? fastSwimSpeed : swimSpeed,
+            _ => shift ? sprintSpeed : (ctrl ? runSpeed : walkSpeed),
+        };
+    }
+
+    private void StartJump()
+    {
+        verticalVelocity = Mathf.Sqrt(-2f * gravity * jumpHeight);
+        jumpedThisFrame = true;
+        animator.SetTrigger(JumpHash);
+    }
+}

@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 8f9936b1d95bdcbff9cc4f4abeb612cd
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/Lamp.prefab
+  uploadId: 1044128

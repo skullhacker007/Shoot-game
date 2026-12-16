@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: ecd190fcbb1c1cdbd92fb7b27cf30f55
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/DemoPlayer.prefab
+  uploadId: 1044128

@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 91e1ae79394e8ca7014457feb39e47ce
+AssemblyDefinitionImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Runtime/Conquerror.Interaction.asmdef
+  uploadId: 1044128

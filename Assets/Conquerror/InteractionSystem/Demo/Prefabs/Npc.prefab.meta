@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 6908a6a765273dd04a8394c3183780e2
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/Npc.prefab
+  uploadId: 1044128

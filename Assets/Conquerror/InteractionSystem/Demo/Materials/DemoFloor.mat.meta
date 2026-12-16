@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 7bdbc1fd9b38f46e65bd8e99d690d281
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Materials/DemoFloor.mat
+  uploadId: 1044128

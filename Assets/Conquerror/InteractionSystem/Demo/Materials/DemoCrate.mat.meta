@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: ac8fb955430835335f2f0935378e9aef
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Materials/DemoCrate.mat
+  uploadId: 1044128

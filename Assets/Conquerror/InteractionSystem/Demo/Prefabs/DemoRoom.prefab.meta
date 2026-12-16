@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: 70e115498b7b0f6d8b4cb570ecfa1f40
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/DemoRoom.prefab
+  uploadId: 1044128

@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 3eb55054f2edb37d851936ad56e9b9c8
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Materials/DemoWall.mat
+  uploadId: 1044128

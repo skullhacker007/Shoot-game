@@ -1,0 +1,14 @@
+fileFormatVersion: 2
+guid: dae3dada0fdd9ffa8ba9502b129db0b5
+PrefabImporter:
+  externalObjects: {}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Prefabs/Door.prefab
+  uploadId: 1044128

@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: fe905050158b85a5f6f906e7ac1d7011
+NativeFormatImporter:
+  externalObjects: {}
+  mainObjectFileID: 2100000
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Demo/Materials/DemoKey.mat
+  uploadId: 1044128

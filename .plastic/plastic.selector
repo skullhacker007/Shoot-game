@@ -1,0 +1,3 @@
+repository "Shoot 2026-12-14_11-04-13/Shoot@13469863437726@cloud"
+  path "/"
+    smartbranch "/main"

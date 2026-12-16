@@ -1,0 +1,18 @@
+fileFormatVersion: 2
+guid: 9c5dfa23ba0a8e6a2d917aabceb1d6d9
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences: []
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+AssetOrigin:
+  serializedVersion: 1
+  productId: 427086
+  packageName: Universal Interaction System
+  packageVersion: 1.0
+  assetPath: Assets/Conquerror/InteractionSystem/Runtime/Core/KeyRing.cs
+  uploadId: 1044128
