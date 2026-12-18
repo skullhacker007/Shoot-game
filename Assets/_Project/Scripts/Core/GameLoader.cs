@@ -1,16 +1,14 @@
 using System.Collections;
 using System.Collections.Generic;
-using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 
 /// <summary>
-/// Controls the startup loading screen ("LOADING...") and runs all heavy initialization
-/// asynchronously during loading: sound clip generation/decoding, zombie & weapon prefab preloading,
-/// Scene_A background loading, environment conversion, and shader/PSO warmup.
-/// Gameplay and zombie spawning start only after loading finishes.
+/// Controls the startup flow: presents the 3-page startup menu in LoaderScene
+/// (Page 1: Poster, Page 2: Player & Game Mode Selection, Page 3: Cinematic Loading Screen),
+/// initializes the selected mode, and runs all heavy initialization asynchronously before gameplay starts.
+/// When spawned directly inside SampleScene (e.g. Game Over restart), skips Pages 1-2 and goes straight to Page 3.
 /// </summary>
 public class GameLoader : MonoBehaviour
 {
@@ -25,7 +23,8 @@ public class GameLoader : MonoBehaviour
     public static bool IsLoadingComplete { get; private set; }
     public static bool IsGameplayStarted { get; private set; }
 
-    private GameObject canvasObject;
+    private StartupMenuController menuController;
+    private bool launchRequested;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
@@ -65,27 +64,49 @@ public class GameLoader : MonoBehaviour
         IsLoadingComplete = false;
         IsGameplayStarted = false;
 
-        BuildLoadingUI();
+        bool startedFromLoaderScene = SceneManager.GetActiveScene().name == LoaderSceneName;
+        launchRequested = !startedFromLoaderScene;
+
+        menuController = gameObject.AddComponent<StartupMenuController>();
+        menuController.Initialize(
+            startOnLoadingPage: !startedFromLoaderScene,
+            onLaunchRequested: () => launchRequested = true);
     }
 
     private IEnumerator Start()
     {
+        // Wait on Pages 1 & 2 until the player clicks Continue on Mode Select (or immediately proceed on reload).
+        while (!launchRequested)
+        {
+            yield return null;
+        }
+
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = false;
 
-        // Render at least one frame with the "LOADING..." overlay before doing work.
+        // Initialize the selected game mode (Single Player) before loading world assets.
+        GameSessionConfig.InitializeSelectedMode();
+        string modeLabel = GameSessionConfig.GetModeDisplayName(GameSessionConfig.SelectedMode);
+
+        // Render at least one frame on Page 3 before starting heavy synchronous/async loading work.
+        UpdateProgress(0.05f, "PHASE 01 / 06  •  INITIALIZING MODE", $"Initializing {modeLabel} for {GameSessionConfig.PlayerName}...");
         yield return null;
 
         // 1. Generate and decode all sound clips during loading.
+        UpdateProgress(0.10f, "PHASE 01 / 06  •  AUDIO SYNTHESIS", "Synthesizing weapon, environment, and zombie audio...");
         yield return StartCoroutine(GameAudio.PreloadAllClipsRoutine(clipsPerFrame: 2));
+        UpdateProgress(0.18f, "PHASE 02 / 06  •  SURVIVOR & HORDE ASSETS", "Staging infected horde and survivor rigs...");
 
         // 2. Preload zombie and player prefabs.
         yield return StartCoroutine(ZombieSpawner.PreloadPrefabsRoutine());
+        UpdateProgress(0.26f, "PHASE 02 / 06  •  SURVIVOR & HORDE ASSETS", "Loading survivor character assets...");
         yield return StartCoroutine(CharacterSpawner.PreloadPlayerPrefabRoutine());
 
         // 3. Preload weapon prefabs and bullet/spark pools.
+        UpdateProgress(0.32f, "PHASE 03 / 06  •  ARMORY & BALLISTICS", "Preloading firearms, melee weapons, and projectile pools...");
         yield return StartCoroutine(WeaponPickup.PreloadWeaponsRoutine(PickupSpawner.PickupWeaponNames));
         Bullet.PrewarmPool(16, 8);
+        UpdateProgress(0.40f, "PHASE 04 / 06  •  QUARANTINE ZONE", "Loading gameplay scene...");
         yield return null;
 
         // 4. Ensure SampleScene is loaded and active.
@@ -108,6 +129,8 @@ public class GameLoader : MonoBehaviour
             {
                 while (!sampleLoad.isDone)
                 {
+                    float sceneT = Mathf.Clamp01(sampleLoad.progress / 0.9f);
+                    UpdateProgress(Mathf.Lerp(0.40f, 0.54f, sceneT), "PHASE 04 / 06  •  QUARANTINE ZONE", "Streaming gameplay scene...");
                     yield return null;
                 }
             }
@@ -122,15 +145,31 @@ public class GameLoader : MonoBehaviour
         }
 
         // Prepare player, camera, pickups, and spawner in a paused state until loading finishes.
+        UpdateProgress(0.56f, "PHASE 05 / 06  •  FLOODED GROUNDS", "Preparing survivor spawn, pickups, and horde spawner...");
         CharacterSpawner.PrepareGameplayWorld(sampleScene, pauseGameplay: true);
 
         // 5. Load Scene_A asynchronously in background and convert environment in frame-budgeted chunks.
+        UpdateProgress(0.62f, "PHASE 05 / 06  •  FLOODED GROUNDS", "Building Flooded Grounds terrain, water, and structures...");
         yield return StartCoroutine(FloodedGroundsBackground.PrepareEnvironmentCoroutine(frameBudgetMs: 6f));
+        UpdateProgress(0.86f, "PHASE 06 / 06  •  SHADER WARMUP", "Compiling URP lighting, water, and foliage shaders...");
 
-        // 6. Warm up shaders and URP pipeline states while "LOADING..." covers the screen.
+        // 6. Warm up shaders and URP pipeline states while the loading screen covers the viewport.
         yield return StartCoroutine(WarmupShadersCoroutine());
+        UpdateProgress(1.0f, "DEPLOYMENT READY", $"Entering Quarantine Zone as {GameSessionConfig.PlayerName}...");
 
-        // 7. Mark loading finished and start gameplay (first 20 zombies spawn a few per frame).
+        // Let the progress bar glide smoothly to 100% before revealing gameplay.
+        if (menuController != null)
+        {
+            float settleTimer = 0f;
+            while (menuController.DisplayedLoadingProgress < 0.995f && settleTimer < 1.2f)
+            {
+                settleTimer += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            yield return new WaitForSecondsRealtime(0.2f);
+        }
+
+        // 7. Mark loading finished and start gameplay.
         IsLoadingComplete = true;
         IsGameplayStarted = true;
         IsManagedLoading = false;
@@ -158,11 +197,20 @@ public class GameLoader : MonoBehaviour
             }
         }
 
-        if (canvasObject != null)
+        if (menuController != null)
         {
-            Destroy(canvasObject);
+            yield return StartCoroutine(menuController.FadeOutAndCleanupRoutine(0.35f));
         }
+
         Destroy(gameObject);
+    }
+
+    private void UpdateProgress(float normalizedProgress, string phaseLabel, string detailText)
+    {
+        if (menuController != null)
+        {
+            menuController.SetLoadingProgress(normalizedProgress, phaseLabel, detailText);
+        }
     }
 
     private static void DisableOtherSceneCamerasAndListeners(Scene keepScene)
@@ -293,72 +341,6 @@ public class GameLoader : MonoBehaviour
         {
             r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
-        }
-    }
-
-    private void BuildLoadingUI()
-    {
-        if (canvasObject != null)
-        {
-            return;
-        }
-
-        canvasObject = new GameObject("LoaderCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-        canvasObject.transform.SetParent(transform, false);
-
-        Canvas canvas = canvasObject.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 2000;
-
-        CanvasScaler scaler = canvasObject.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
-
-        GameObject bgObj = new GameObject("Background", typeof(RectTransform), typeof(Image));
-        RectTransform bgRect = bgObj.GetComponent<RectTransform>();
-        bgRect.SetParent(canvasObject.transform, false);
-        bgRect.anchorMin = Vector2.zero;
-        bgRect.anchorMax = Vector2.one;
-        bgRect.offsetMin = Vector2.zero;
-        bgRect.offsetMax = Vector2.zero;
-
-        Image bgImage = bgObj.GetComponent<Image>();
-        bgImage.color = new Color(0.05f, 0.06f, 0.08f, 1f);
-        bgImage.raycastTarget = false;
-
-        GameObject labelObj = new GameObject("LoadingLabel", typeof(RectTransform));
-        RectTransform labelRect = labelObj.GetComponent<RectTransform>();
-        labelRect.SetParent(canvasObject.transform, false);
-        labelRect.anchorMin = new Vector2(0.5f, 0.5f);
-        labelRect.anchorMax = new Vector2(0.5f, 0.5f);
-        labelRect.pivot = new Vector2(0.5f, 0.5f);
-        labelRect.anchoredPosition = Vector2.zero;
-        labelRect.sizeDelta = new Vector2(600f, 120f);
-
-        TMP_Settings tmpSettings = Resources.Load<TMP_Settings>("TMP Settings");
-        if (tmpSettings != null && TMP_Settings.defaultFontAsset != null)
-        {
-            TextMeshProUGUI tmp = labelObj.AddComponent<TextMeshProUGUI>();
-            tmp.text = "LOADING...";
-            tmp.fontSize = 56f;
-            tmp.fontStyle = FontStyles.Bold;
-            tmp.alignment = TextAlignmentOptions.Center;
-            tmp.color = new Color(0.95f, 0.96f, 0.98f, 1f);
-            tmp.raycastTarget = false;
-        }
-        else
-        {
-            Text uiText = labelObj.AddComponent<Text>();
-            uiText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            uiText.text = "LOADING...";
-            uiText.fontSize = 54;
-            uiText.fontStyle = FontStyle.Bold;
-            uiText.alignment = TextAnchor.MiddleCenter;
-            uiText.horizontalOverflow = HorizontalWrapMode.Overflow;
-            uiText.verticalOverflow = VerticalWrapMode.Overflow;
-            uiText.color = new Color(0.95f, 0.96f, 0.98f, 1f);
-            uiText.raycastTarget = false;
         }
     }
 }

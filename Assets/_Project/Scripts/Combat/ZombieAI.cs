@@ -18,6 +18,8 @@ public class ZombieAI : MonoBehaviour
     [SerializeField] private float turnSpeed = 360f;
     [SerializeField] private float attackRange = 1.75f;
     [SerializeField] private float attackHitRadius = 2.1f;
+    [Tooltip("Maximum vertical height difference (meters) allowed for a zombie to hit a player on the same floor.")]
+    [SerializeField] private float maxAttackVerticalDelta = 1.45f;
     [Tooltip("Damage per strike, as a percent of the target's max health.")]
     [SerializeField] private float attackDamagePercent = 1f;
     [SerializeField] private float attackCooldown = 1.35f;
@@ -26,6 +28,7 @@ public class ZombieAI : MonoBehaviour
     private static readonly int SpeedHash = Animator.StringToHash("Speed");
     private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
     private static readonly List<ZombieAI> ActiveInstances = new List<ZombieAI>();
+    private static readonly RaycastHit[] AttackObstructionBuffer = new RaycastHit[12];
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
@@ -38,6 +41,7 @@ public class ZombieAI : MonoBehaviour
     private Health health;
     private Transform targetPlayer;
     private Health targetHealth;
+    private CharacterController targetController;
 
     private Vector3 homePoint;
     private Vector3 patrolTarget;
@@ -231,7 +235,7 @@ public class ZombieAI : MonoBehaviour
                     }
                 }
 
-                if (attackTimer <= 0f && distance <= attackRange && Time.time >= nextAttackTime)
+                if (attackTimer <= 0f && Time.time >= nextAttackTime && IsPlayerOnSameFloorAndInRange(attackRange))
                 {
                     StartAttack();
                 }
@@ -368,16 +372,65 @@ public class ZombieAI : MonoBehaviour
         if (!attackDealtDamage && attackTimer <= 0.23f)
         {
             attackDealtDamage = true;
-            if (targetPlayer != null && targetHealth != null && !targetHealth.IsDead)
+            if (IsPlayerOnSameFloorAndInRange(attackHitRadius))
             {
-                Vector3 toTarget = targetPlayer.position - transform.position;
-                toTarget.y = 0f;
-                if (toTarget.magnitude <= attackHitRadius)
-                {
-                    targetHealth.TakeDamage(targetHealth.MaxHealth * attackDamagePercent / 100f, transform.forward);
-                }
+                targetHealth.TakeDamage(targetHealth.MaxHealth * attackDamagePercent / 100f, transform.forward);
             }
         }
+    }
+
+    /// <summary>
+    /// Returns true only when the target player is on the same floor (within vertical reach,
+    /// within horizontal attack radius, and with no floor/ceiling/wall collider blocking the strike).
+    /// </summary>
+    private bool IsPlayerOnSameFloorAndInRange(float maxHorizontalRadius)
+    {
+        if (targetPlayer == null || targetHealth == null || targetHealth.IsDead)
+        {
+            return false;
+        }
+
+        Vector3 toTarget = targetPlayer.position - transform.position;
+        if (Mathf.Abs(toTarget.y) > maxAttackVerticalDelta)
+        {
+            return false;
+        }
+
+        toTarget.y = 0f;
+        if (toTarget.sqrMagnitude > maxHorizontalRadius * maxHorizontalRadius)
+        {
+            return false;
+        }
+
+        float zombieStrikeHeight = controller != null ? Mathf.Clamp(controller.height * 0.62f, 0.7f, 1.4f) : 1.15f;
+        float playerBodyHeight = targetController != null ? Mathf.Max(0.30f, targetController.height * 0.50f) : 0.90f;
+        Vector3 origin = transform.position + Vector3.up * zombieStrikeHeight;
+        Vector3 targetCenter = targetPlayer.position + Vector3.up * playerBodyHeight;
+        Vector3 ray = targetCenter - origin;
+        float rayLen = ray.magnitude;
+        if (rayLen <= 0.02f)
+        {
+            return true;
+        }
+
+        int hits = Physics.RaycastNonAlloc(origin, ray / rayLen, AttackObstructionBuffer, rayLen, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hits; i++)
+        {
+            Collider col = AttackObstructionBuffer[i].collider;
+            if (col == null || col.transform.IsChildOf(transform) || col.transform.IsChildOf(targetPlayer))
+            {
+                continue;
+            }
+
+            if (col.GetComponentInParent<ZombieAI>() != null)
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     private void OnAnimatorIK(int layerIndex)
@@ -430,6 +483,7 @@ public class ZombieAI : MonoBehaviour
         {
             targetPlayer = playerObj.transform;
             targetHealth = playerObj.GetComponent<Health>();
+            targetController = playerObj.GetComponent<CharacterController>();
             return;
         }
 
@@ -438,6 +492,7 @@ public class ZombieAI : MonoBehaviour
         {
             targetPlayer = player.transform;
             targetHealth = player.GetComponent<Health>();
+            targetController = player.GetComponent<CharacterController>();
         }
     }
 

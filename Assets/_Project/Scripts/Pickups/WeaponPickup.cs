@@ -92,8 +92,10 @@ public class WeaponPickup : WorldPickup
     }
 
     [SerializeField] private string weaponName;
+    [SerializeField] private int ammoCount = PlayerWeapons.DefaultStartingAmmo;
 
     public string WeaponName => weaponName;
+    public int AmmoCount => ammoCount;
 
     protected override float RestClearance => 0.34f;
 
@@ -113,7 +115,7 @@ public class WeaponPickup : WorldPickup
     }
 
     /// <summary>Creates an interactable weapon pickup at the given world surface position.</summary>
-    public static WeaponPickup Create(string weaponName, Vector3 surfacePosition)
+    public static WeaponPickup Create(string weaponName, Vector3 surfacePosition, int ammoCount = PlayerWeapons.DefaultStartingAmmo)
     {
         GameObject prefab = GetWeaponPrefab(weaponName);
         if (prefab == null)
@@ -135,7 +137,7 @@ public class WeaponPickup : WorldPickup
         MakeTriggerCollider(pickupObject);
 
         WeaponPickup pickup = pickupObject.AddComponent<WeaponPickup>();
-        pickup.Configure(weaponName);
+        pickup.Configure(weaponName, ammoCount);
         pickup.PlaceOnSurface(surfacePosition);
 
         if (pickupObject.GetComponent<InteractableHighlight>() == null)
@@ -146,9 +148,10 @@ public class WeaponPickup : WorldPickup
         return pickup;
     }
 
-    public void Configure(string newWeaponName)
+    public void Configure(string newWeaponName, int newAmmoCount = PlayerWeapons.DefaultStartingAmmo)
     {
         weaponName = newWeaponName;
+        ammoCount = Mathf.Max(0, newAmmoCount);
         prompt = $"Pick up {weaponName}";
     }
 
@@ -157,7 +160,7 @@ public class WeaponPickup : WorldPickup
         PlayerWeapons weapons = interactor != null ? interactor.GetComponentInParent<PlayerWeapons>() : null;
         if (weapons != null)
         {
-            weapons.Equip(weaponName);
+            weapons.CollectWeaponPickup(weaponName, ammoCount);
         }
 
         Destroy(gameObject);

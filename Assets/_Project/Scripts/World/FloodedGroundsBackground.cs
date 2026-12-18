@@ -16,7 +16,14 @@ public class FloodedGroundsBackground : MonoBehaviour
     public const string ScenePath = "Assets/Flooded_Grounds/Scenes/Scene_A.unity";
     private const string SceneName = "Scene_A";
 
-    private static readonly List<Bounds> WaterPlaneBounds = new List<Bounds>();
+    private struct WaterSurfaceInfo
+    {
+        public Bounds Bounds;
+        public float SurfaceY;
+    }
+
+    private static readonly List<WaterSurfaceInfo> WaterSurfaces = new List<WaterSurfaceInfo>();
+    private static float largestWaterArea;
     private static readonly List<Vector3> BuildingSpots = new List<Vector3>();
     private static readonly List<Vector3> GroundLevelBuildingSpots = new List<Vector3>();
     private static readonly List<Vector3> OpenGroundSpots = new List<Vector3>();
@@ -46,7 +53,8 @@ public class FloodedGroundsBackground : MonoBehaviour
         IsEnvironmentReady = false;
         HasWater = false;
         WaterLevelY = 15.6f;
-        WaterPlaneBounds.Clear();
+        largestWaterArea = 0f;
+        WaterSurfaces.Clear();
         BuildingSpots.Clear();
         GroundLevelBuildingSpots.Clear();
         OpenGroundSpots.Clear();
@@ -54,6 +62,25 @@ public class FloodedGroundsBackground : MonoBehaviour
     }
 
     public static IReadOnlyList<Material> GetWarmupMaterials() => WarmupMaterials;
+
+    /// <summary>Returns cached walkable building positions across Scene_A for map/navigation overlays.</summary>
+    public static IReadOnlyList<Vector3> GetBuildingSpots() => BuildingSpots;
+
+    /// <summary>Returns the world-space XZ origin and total size of the active terrain, if loaded.</summary>
+    public static bool TryGetTerrainBounds(out Vector3 origin, out Vector3 size)
+    {
+        Terrain terrain = Terrain.activeTerrain;
+        if (terrain != null && terrain.terrainData != null)
+        {
+            origin = terrain.transform.position;
+            size = terrain.terrainData.size;
+            return true;
+        }
+
+        origin = Vector3.zero;
+        size = new Vector3(1024f, 0f, 1024f);
+        return false;
+    }
 
     private IEnumerator Start()
     {
@@ -69,7 +96,8 @@ public class FloodedGroundsBackground : MonoBehaviour
     {
         IsEnvironmentReady = false;
         HasWater = false;
-        WaterPlaneBounds.Clear();
+        largestWaterArea = 0f;
+        WaterSurfaces.Clear();
         BuildingSpots.Clear();
         GroundLevelBuildingSpots.Clear();
         OpenGroundSpots.Clear();
@@ -408,15 +436,21 @@ public class FloodedGroundsBackground : MonoBehaviour
     private static void RegisterWaterSurface(Renderer renderer)
     {
         WaterFloat waterFloat = renderer.GetComponent<WaterFloat>();
-        float surfaceY = waterFloat != null ? waterFloat.WaterHeight : renderer.bounds.center.y;
+        float surfaceY = waterFloat != null ? waterFloat.WaterHeight : renderer.bounds.max.y;
+        float area = renderer.bounds.size.x * renderer.bounds.size.z;
 
-        if (!HasWater || renderer.bounds.size.x > 10f)
+        if (!HasWater || area >= largestWaterArea)
         {
             HasWater = true;
+            largestWaterArea = area;
             WaterLevelY = surfaceY;
         }
 
-        WaterPlaneBounds.Add(renderer.bounds);
+        WaterSurfaces.Add(new WaterSurfaceInfo
+        {
+            Bounds = renderer.bounds,
+            SurfaceY = surfaceY,
+        });
 
         foreach (Collider col in renderer.GetComponentsInChildren<Collider>(true))
         {
@@ -1078,7 +1112,8 @@ public class FloodedGroundsBackground : MonoBehaviour
         return TryFindDryGroundPoint(rawOrigin, 2f, 45f, out Vector3 dryPos) ? dryPos : direct;
     }
 
-    public static bool IsDeepWaterAt(Vector3 worldPos, out float waterSurfaceY)
+    /// <summary>Returns true if a water surface covers the given XZ point and outputs its surface elevation.</summary>
+    public static bool TryGetWaterSurfaceAt(Vector3 worldPos, out float waterSurfaceY)
     {
         waterSurfaceY = WaterLevelY;
         if (!HasWater)
@@ -1086,25 +1121,75 @@ public class FloodedGroundsBackground : MonoBehaviour
             return false;
         }
 
-        bool insideWaterBounds = false;
-        for (int i = 0; i < WaterPlaneBounds.Count; i++)
+        const float seamMargin = 0.35f;
+        bool matched = false;
+        float bestSurfaceY = float.MinValue;
+
+        for (int i = 0; i < WaterSurfaces.Count; i++)
         {
-            Bounds b = WaterPlaneBounds[i];
-            if (worldPos.x >= b.min.x && worldPos.x <= b.max.x && worldPos.z >= b.min.z && worldPos.z <= b.max.z)
+            Bounds b = WaterSurfaces[i].Bounds;
+            if (worldPos.x >= b.min.x - seamMargin && worldPos.x <= b.max.x + seamMargin &&
+                worldPos.z >= b.min.z - seamMargin && worldPos.z <= b.max.z + seamMargin)
             {
-                insideWaterBounds = true;
-                break;
+                if (!matched || WaterSurfaces[i].SurfaceY > bestSurfaceY)
+                {
+                    bestSurfaceY = WaterSurfaces[i].SurfaceY;
+                    matched = true;
+                }
             }
         }
 
-        if (!insideWaterBounds)
+        if (matched)
+        {
+            waterSurfaceY = bestSurfaceY;
+            return true;
+        }
+
+        // Cover small gaps between water meshes when terrain itself sits below the main basin waterline.
+        if (TryGetTerrainBounds(out Vector3 tOrigin, out Vector3 tSize) &&
+            worldPos.x >= tOrigin.x && worldPos.x <= tOrigin.x + tSize.x &&
+            worldPos.z >= tOrigin.z && worldPos.z <= tOrigin.z + tSize.z &&
+            SampleTerrainHeightOnly(worldPos) < WaterLevelY - 0.35f)
+        {
+            waterSurfaceY = WaterLevelY;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool IsDeepWaterAt(Vector3 worldPos, out float waterSurfaceY)
+    {
+        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY))
         {
             return false;
         }
 
         float groundBelow = SampleGroundBelowIgnoringCharacters(worldPos, 1.4f);
-        return groundBelow < waterSurfaceY - 0.85f && worldPos.y <= waterSurfaceY + 0.25f;
+        return groundBelow < waterSurfaceY - 0.62f && worldPos.y <= waterSurfaceY + 0.30f;
     }
+
+    /// <summary>Returns true when standing or wading in water, along with water surface Y and depth below surface.</summary>
+    public static bool IsInWater(Vector3 worldPos, out float waterSurfaceY, out float depth)
+    {
+        depth = 0f;
+        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY))
+        {
+            return false;
+        }
+
+        if (worldPos.y > waterSurfaceY + 0.35f)
+        {
+            return false;
+        }
+
+        float groundBelow = SampleGroundBelowIgnoringCharacters(worldPos, 1.4f);
+        depth = waterSurfaceY - groundBelow;
+        return depth > 0.05f;
+    }
+
+    /// <summary>Returns the terrain height directly at worldPos XZ (ignoring characters and meshes).</summary>
+    public static float SampleTerrainHeightAt(Vector3 worldPos) => SampleTerrainHeightOnly(worldPos);
 
     public static bool TryFindDryGroundPoint(Vector3 center, float minRadius, float maxRadius, out Vector3 dryPoint)
     {

@@ -274,6 +274,8 @@ public class HumanController : MonoBehaviour
             airborneTime = grounded ? 0f : airborneTime + dt;
         }
 
+        EnforceTerrainBoundsAndWaterSurface();
+
         if (currentStance == StanceMode.Prone && moving)
         {
             crawlPhase += dt * (2.6f + targetSpeed * 2.2f);
@@ -299,10 +301,11 @@ public class HumanController : MonoBehaviour
     private void UpdateWaterAndStance(Keyboard keyboard, float dt)
     {
         bool inDeepWater = FloodedGroundsBackground.IsDeepWaterAt(transform.position, out float waterSurfaceY);
-        activeWaterSurfaceY = waterSurfaceY;
+        bool inAnyWater = FloodedGroundsBackground.IsInWater(transform.position, out float shallowSurfaceY, out float waterDepth);
 
         if (inDeepWater)
         {
+            activeWaterSurfaceY = waterSurfaceY;
             if (currentStance != StanceMode.Swimming)
             {
                 currentStance = StanceMode.Swimming;
@@ -312,14 +315,25 @@ public class HumanController : MonoBehaviour
         }
         else if (currentStance == StanceMode.Swimming)
         {
+            float checkSurfaceY = activeWaterSurfaceY > 0.01f ? activeWaterSurfaceY : waterSurfaceY;
             float surfaceY = FloodedGroundsBackground.SampleSurfaceBelow(transform.position + Vector3.up * 0.6f).y;
-            if (!FloodedGroundsBackground.HasWater || surfaceY >= waterSurfaceY - 0.55f)
+            if (!FloodedGroundsBackground.HasWater || surfaceY >= checkSurfaceY - 0.50f)
             {
                 currentStance = StanceMode.Standing;
             }
         }
 
-        if (keyboard != null && currentStance != StanceMode.Swimming)
+        // Prevent crouching or lying prone underwater; only swimming/wading upright is allowed in water.
+        bool blockLowStanceInWater = inAnyWater && waterDepth > 0.18f;
+        if (blockLowStanceInWater && (currentStance == StanceMode.Crouching || currentStance == StanceMode.Prone))
+        {
+            if (CanStandUp())
+            {
+                currentStance = StanceMode.Standing;
+            }
+        }
+
+        if (keyboard != null && currentStance != StanceMode.Swimming && !blockLowStanceInWater)
         {
             if (keyboard.cKey.wasPressedThisFrame)
             {
@@ -362,24 +376,24 @@ public class HumanController : MonoBehaviour
 
     private void UpdateSwimMotion(Keyboard keyboard, Vector3 worldVelocity, float targetSpeed, float dt)
     {
-        FloodedGroundsBackground.IsDeepWaterAt(transform.position, out float waterSurfaceY);
-        activeWaterSurfaceY = waterSurfaceY;
-        float targetY = waterSurfaceY - 0.92f;
-
-        if (keyboard != null)
+        if (FloodedGroundsBackground.TryGetWaterSurfaceAt(transform.position, out float waterSurfaceY))
         {
-            if (keyboard.spaceKey.isPressed)
-            {
-                targetY = waterSurfaceY - 0.68f;
-            }
-            else if (keyboard.cKey.isPressed)
-            {
-                targetY = waterSurfaceY - 1.25f;
-            }
+            activeWaterSurfaceY = waterSurfaceY;
+        }
+        else if (activeWaterSurfaceY <= 0.01f)
+        {
+            activeWaterSurfaceY = FloodedGroundsBackground.WaterLevelY;
         }
 
-        float buoyancyVel = (targetY - transform.position.y) * 4.5f;
-        verticalVelocity = Mathf.Clamp(buoyancyVel, -3.2f, 3.2f);
+        // Surface swimming only: player stays on top of the water and cannot dive underneath.
+        float targetY = activeWaterSurfaceY - 0.84f;
+        if (keyboard != null && keyboard.spaceKey.isPressed)
+        {
+            targetY = activeWaterSurfaceY - 0.66f;
+        }
+
+        float buoyancyVel = (targetY - transform.position.y) * 5.5f;
+        verticalVelocity = Mathf.Clamp(buoyancyVel, -3.2f, 4.8f);
 
         controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
 
@@ -388,6 +402,62 @@ public class HumanController : MonoBehaviour
         {
             nextSwimSplashTime = Time.time + Mathf.Lerp(0.85f, 0.52f, Mathf.Clamp01(targetSpeed / fastSwimSpeed));
             GameAudio.PlayWaterSplash(transform.position + Vector3.up * 0.8f, false);
+        }
+    }
+
+    private void EnforceTerrainBoundsAndWaterSurface()
+    {
+        Vector3 pos = transform.position;
+        bool corrected = false;
+
+        if (FloodedGroundsBackground.TryGetTerrainBounds(out Vector3 tOrigin, out Vector3 tSize))
+        {
+            const float edgeMargin = 2.0f;
+            float minX = tOrigin.x + edgeMargin;
+            float maxX = tOrigin.x + tSize.x - edgeMargin;
+            float minZ = tOrigin.z + edgeMargin;
+            float maxZ = tOrigin.z + tSize.z - edgeMargin;
+
+            float clampedX = Mathf.Clamp(pos.x, minX, maxX);
+            float clampedZ = Mathf.Clamp(pos.z, minZ, maxZ);
+            if (!Mathf.Approximately(clampedX, pos.x) || !Mathf.Approximately(clampedZ, pos.z))
+            {
+                pos.x = clampedX;
+                pos.z = clampedZ;
+                corrected = true;
+            }
+        }
+
+        float terrainY = FloodedGroundsBackground.SampleTerrainHeightAt(pos);
+        if (pos.y < terrainY - 0.05f)
+        {
+            pos.y = terrainY + 0.02f;
+            verticalVelocity = 0f;
+            corrected = true;
+        }
+
+        if (FloodedGroundsBackground.IsDeepWaterAt(pos, out float waterY))
+        {
+            float minSwimY = Mathf.Max(terrainY, waterY - 0.88f);
+            if (pos.y < minSwimY)
+            {
+                pos.y = minSwimY;
+                verticalVelocity = 0f;
+                if (currentStance != StanceMode.Swimming)
+                {
+                    currentStance = StanceMode.Swimming;
+                    activeWaterSurfaceY = waterY;
+                }
+                corrected = true;
+            }
+        }
+
+        if (corrected)
+        {
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+            transform.position = pos;
+            controller.enabled = wasEnabled;
         }
     }
 

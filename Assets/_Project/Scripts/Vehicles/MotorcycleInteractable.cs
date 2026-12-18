@@ -23,7 +23,16 @@ public class MotorcycleInteractable : Interactable
     private Transform seat;
     private GameObject rider;
 
+    /// <summary>Active rideable motorcycle instance in the scene, if spawned.</summary>
+    public static MotorcycleInteractable ActiveInstance { get; private set; }
+
     public bool IsOccupied => rider != null;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        ActiveInstance = null;
+    }
 
     /// <summary>Creates a parked, rideable motorcycle at the given world surface position.</summary>
     public static MotorcycleInteractable Create(Vector3 surfacePosition, float yawDegrees = 0f)
@@ -52,6 +61,7 @@ public class MotorcycleInteractable : Interactable
 
     private void Awake()
     {
+        ActiveInstance = this;
         vehicle = GetComponent<BicycleVehicle>();
         body = GetComponent<Rigidbody>();
         prompt = "Ride Bike";
@@ -71,6 +81,14 @@ public class MotorcycleInteractable : Interactable
         box.isTrigger = true;
         box.center = localCenter;
         box.size = max - min;
+    }
+
+    private void OnDestroy()
+    {
+        if (ActiveInstance == this)
+        {
+            ActiveInstance = null;
+        }
     }
 
     protected override void HandleInteract(Interactor interactor)
