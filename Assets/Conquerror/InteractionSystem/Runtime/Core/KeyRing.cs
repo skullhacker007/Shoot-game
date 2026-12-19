@@ -39,7 +39,13 @@ namespace Conquerror.Interaction
 
         public void Clear()
         {
+            if (keys.Count == 0) return;
+            var removed = new List<string>(keys);
             keys.Clear();
+            for (int i = 0; i < removed.Count; i++)
+            {
+                KeyRemoved?.Invoke(removed[i]);
+            }
         }
     }
 }

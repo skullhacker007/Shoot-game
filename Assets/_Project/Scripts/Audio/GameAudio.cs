@@ -32,7 +32,6 @@ public class GameAudio : MonoBehaviour
         "melee_hit",
         "melee_hit_heavy",
         "weapon_swap",
-        "empty_click",
         "reload_gun",
         "hitmarker",
         "hitmarker_kill",
@@ -50,6 +49,13 @@ public class GameAudio : MonoBehaviour
     private static void ResetStaticState()
     {
         instance = null;
+        foreach (KeyValuePair<string, AudioClip> kvp in ClipCache)
+        {
+            if (kvp.Value != null)
+            {
+                Destroy(kvp.Value);
+            }
+        }
         ClipCache.Clear();
         RecordedVariants.Clear();
         allRecordedClips = null;
@@ -226,6 +232,14 @@ public class GameAudio : MonoBehaviour
         }
     }
 
+    private void OnDestroy()
+    {
+        if (instance == this)
+        {
+            instance = null;
+        }
+    }
+
     private void Play2DClip(AudioClip clip, float volume, float pitch)
     {
         if (clip == null) return;
@@ -282,16 +296,37 @@ public class GameAudio : MonoBehaviour
         }
 
         // All sources busy: steal the oldest source with priority <= incomingPriority.
-        int bestIdx = nextSourceIndex;
+        int bestIdx = -1;
         float oldestTime = float.MaxValue;
-        int lowestPriority = int.MaxValue;
+        int lowestPriority = incomingPriority + 1;
         for (int i = 0; i < PoolSize; i++)
         {
+            if (sourcePriorities[i] > incomingPriority)
+            {
+                continue;
+            }
             if (sourcePriorities[i] < lowestPriority || (sourcePriorities[i] == lowestPriority && sourcePlayStart[i] < oldestTime))
             {
                 lowestPriority = sourcePriorities[i];
                 oldestTime = sourcePlayStart[i];
                 bestIdx = i;
+            }
+        }
+
+        if (bestIdx < 0)
+        {
+            // Every active source has higher priority; reuse the oldest lowest-priority slot.
+            bestIdx = nextSourceIndex;
+            lowestPriority = int.MaxValue;
+            oldestTime = float.MaxValue;
+            for (int i = 0; i < PoolSize; i++)
+            {
+                if (sourcePriorities[i] < lowestPriority || (sourcePriorities[i] == lowestPriority && sourcePlayStart[i] < oldestTime))
+                {
+                    lowestPriority = sourcePriorities[i];
+                    oldestTime = sourcePlayStart[i];
+                    bestIdx = i;
+                }
             }
         }
 

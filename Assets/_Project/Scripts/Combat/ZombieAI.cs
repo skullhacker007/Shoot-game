@@ -63,6 +63,7 @@ public class ZombieAI : MonoBehaviour
     private float nextWaterCheckTime;
     private float lastWaterSafeResult;
     private float nextObstacleCheckTime;
+    private float nextPlayerSearchTime;
     private float obstacleAvoidAngle;
     private float waveSpeedMultiplier = 1f;
 
@@ -187,6 +188,13 @@ public class ZombieAI : MonoBehaviour
         nextAttackTime = 0f;
         IsChasing = false;
         obstacleAvoidAngle = 0f;
+        lastWaterSafeResult = 0f;
+        cachedWaterSafeDir = Vector3.zero;
+        nextWaterCheckTime = 0f;
+        nextObstacleCheckTime = 0f;
+        nextPatrolPickTime = 0f;
+        patrolPauseUntil = 0f;
+        nextPlayerSearchTime = 0f;
         waveSpeedMultiplier = Mathf.Clamp(speedMult, 0.75f, 1.65f);
 
         if (controller != null)
@@ -290,7 +298,9 @@ public class ZombieAI : MonoBehaviour
             !Physics.Raycast(cachedPosition + Vector3.up * 0.25f, Vector3.down, 2f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
         {
             cachedPosition.y = 0f;
+            controller.enabled = false;
             transform.position = cachedPosition;
+            controller.enabled = true;
             verticalVelocity = 0f;
             grounded = true;
         }
@@ -303,8 +313,16 @@ public class ZombieAI : MonoBehaviour
 
         if (staggerTimer > 0f)
         {
-            staggerTimer -= dt;
+            staggerTimer = Mathf.Max(0f, staggerTimer - dt);
+        }
+
+        if (staggerVelocity.sqrMagnitude > 0.0001f)
+        {
             staggerVelocity = Vector3.MoveTowards(staggerVelocity, Vector3.zero, 14f * dt);
+        }
+        else
+        {
+            staggerVelocity = Vector3.zero;
         }
 
         if (targetPlayer != null && targetHealth != null && !targetHealth.IsDead)
@@ -312,9 +330,7 @@ public class ZombieAI : MonoBehaviour
             Vector3 toPlayer = targetPlayer.position - cachedPosition;
             toPlayer.y = 0f;
             float distance = toPlayer.magnitude;
-            bool playerDeepInWater = FloodedGroundsBackground.HasWater &&
-                                     FloodedGroundsBackground.TryGetWaterSurfaceAt(targetPlayer.position, out float playerWaterY) &&
-                                     targetPlayer.position.y < playerWaterY - 0.6f;
+            bool playerDeepInWater = FloodedGroundsBackground.IsDeepWaterAt(targetPlayer.position, out _);
 
             if (distance <= personalChaseRange && !playerDeepInWater)
             {
@@ -530,8 +546,9 @@ public class ZombieAI : MonoBehaviour
             return false;
         }
 
-        float terrainY = FloodedGroundsBackground.SampleTerrainHeightAt(aheadProbe);
-        return terrainY < waterY - 0.35f;
+        // Check actual walkable surface (bridges/docks/piers) rather than terrain only.
+        float surfaceY = FloodedGroundsBackground.SampleSurfaceBelow(aheadProbe).y;
+        return surfaceY < waterY - 0.35f;
     }
 
     private void StartAttack()
@@ -591,7 +608,7 @@ public class ZombieAI : MonoBehaviour
             return true;
         }
 
-        int hits = Physics.RaycastNonAlloc(origin, ray / rayLen, AttackObstructionBuffer, rayLen, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+        int hits = Physics.RaycastNonAlloc(origin, ray / rayLen, AttackObstructionBuffer, rayLen, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
         return hits == 0;
     }
 
@@ -656,6 +673,12 @@ public class ZombieAI : MonoBehaviour
             targetController = playerObj.GetComponent<CharacterController>();
             return;
         }
+
+        if (Time.time < nextPlayerSearchTime)
+        {
+            return;
+        }
+        nextPlayerSearchTime = Time.time + 0.5f;
 
         HumanController player = FindFirstObjectByType<HumanController>();
         if (player != null)

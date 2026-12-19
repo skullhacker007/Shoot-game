@@ -44,6 +44,7 @@ public readonly struct FirearmSpec
     public readonly float SpreadDegrees;
     public readonly int MagazineSize;
     public readonly float ReloadTime;
+    public readonly int DefaultStartingReserve;
     public readonly float DisplayScale;
     public readonly Vector3 RightPalmLocalPos;
     public readonly Vector3 RightGripLocalPos;
@@ -64,7 +65,8 @@ public readonly struct FirearmSpec
         Vector3 rightPalmLocalPos,
         Vector3 rightGripLocalPos,
         Vector3 leftGripLocalPos,
-        Vector3 muzzleLocalPos)
+        Vector3 muzzleLocalPos,
+        int defaultStartingReserve = WeaponCatalog.DefaultStartingAmmo)
     {
         TwoHanded = twoHanded;
         IsPistolGrip = isPistolGrip;
@@ -75,6 +77,7 @@ public readonly struct FirearmSpec
         SpreadDegrees = spreadDegrees;
         MagazineSize = magazineSize;
         ReloadTime = reloadTime;
+        DefaultStartingReserve = defaultStartingReserve;
         DisplayScale = displayScale;
         RightPalmLocalPos = rightPalmLocalPos;
         RightGripLocalPos = rightGripLocalPos;
@@ -138,11 +141,13 @@ public static class WeaponCatalog
         }
 
         initialized = true;
-        LoadDefaults();
-
         WeaponCatalogSO catalog = Resources.Load<WeaponCatalogSO>(GameConstants.WeaponCatalogResourcePath);
         if (catalog != null && catalog.weapons != null && catalog.weapons.Count > 0)
         {
+            Firearms.Clear();
+            Melees.Clear();
+            AllWeaponNames.Clear();
+
             for (int i = 0; i < catalog.weapons.Count; i++)
             {
                 WeaponConfigSO cfg = catalog.weapons[i];
@@ -158,7 +163,8 @@ public static class WeaponCatalog
                         cfg.damage, Mathf.Max(1, cfg.pellets), cfg.spreadDegrees,
                         Mathf.Max(1, cfg.magazineSize), Mathf.Max(0.2f, cfg.reloadTime),
                         cfg.displayScale, cfg.rightPalmLocalPos, cfg.rightGripLocalPos,
-                        cfg.leftGripLocalPos, cfg.muzzleLocalPos);
+                        cfg.leftGripLocalPos, cfg.muzzleLocalPos,
+                        Mathf.Max(0, cfg.defaultStartingReserve));
                 }
                 else
                 {
@@ -172,6 +178,15 @@ public static class WeaponCatalog
                     AllWeaponNames.Add(cfg.weaponName);
                 }
             }
+
+            if (AllWeaponNames.Count == 0)
+            {
+                LoadDefaults();
+            }
+        }
+        else
+        {
+            LoadDefaults();
         }
     }
 
@@ -271,6 +286,13 @@ public static class WeaponCatalog
     {
         EnsureInitialized();
         return !string.IsNullOrEmpty(weaponName) && Firearms.ContainsKey(weaponName);
+    }
+
+    public static int GetStartingAmmo(string weaponName)
+    {
+        return TryGetFirearm(weaponName, out FirearmSpec spec) && spec.DefaultStartingReserve > 0
+            ? spec.DefaultStartingReserve
+            : (IsFirearm(weaponName) ? DefaultStartingAmmo : 0);
     }
 
     public static float GetDisplayScale(string weaponName)

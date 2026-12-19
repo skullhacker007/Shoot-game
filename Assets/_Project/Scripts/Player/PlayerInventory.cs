@@ -23,6 +23,16 @@ public class PlayerInventory : MonoBehaviour
 
     private void Update()
     {
+        if (Time.timeScale <= 0f)
+        {
+            return;
+        }
+
+        if (MotorcycleInteractable.ActiveInstance != null && MotorcycleInteractable.ActiveInstance.IsOccupied)
+        {
+            return;
+        }
+
         if (GameInput.HealPressed)
         {
             UseSyringe();

@@ -25,7 +25,7 @@ namespace Conquerror.Interaction
         [SerializeField] InteractKey key = InteractKey.E;
         [SerializeField] KeyRing keyRing;
 
-        const int BufferSize = 32;
+        const int BufferSize = 64;
 
         readonly Collider[] overlapBuffer = new Collider[BufferSize];
 
@@ -80,7 +80,12 @@ namespace Conquerror.Interaction
 
         void Update()
         {
-            if (input == null) return;
+            if (input == null || Time.timeScale <= 0f)
+            {
+                CancelHold();
+                return;
+            }
+            if (viewCamera == null) viewCamera = Camera.main;
             SetFocus(mode == DetectionMode.CameraRaycast ? DetectRaycast() : DetectSphere());
             HandleInput();
         }

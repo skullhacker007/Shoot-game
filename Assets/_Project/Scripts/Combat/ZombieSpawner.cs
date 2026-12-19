@@ -90,6 +90,7 @@ public class ZombieSpawner : MonoBehaviour
     private void OnEnable()
     {
         ActiveInstance = this;
+        AttachAllDeathHandlers();
     }
 
     private void OnDisable()
@@ -204,8 +205,8 @@ public class ZombieSpawner : MonoBehaviour
             CullFarOutOfViewZombies(playerPos, cachedCam);
         }
 
-        // No new spawns while the player is swimming; spawning resumes once they are back on land.
-        if (FloodedGroundsBackground.IsInWater(playerPos, out _, out _))
+        // No new spawns while the player is swimming in deep water; spawning resumes once they are back on land.
+        if (FloodedGroundsBackground.IsDeepWaterAt(playerPos, out _))
         {
             return;
         }
@@ -377,13 +378,13 @@ public class ZombieSpawner : MonoBehaviour
         }
 
         ZombieArchetype archetype = ZombieCatalog.PickForSpawnIndex(spawnCounter);
-        spawnCounter++;
-
         GameObject zombie = RentFromPool(archetype);
         if (zombie == null)
         {
             return false;
         }
+
+        spawnCounter++;
 
         Vector3 lookDir = playerPos - spawnPos;
         lookDir.y = 0f;
@@ -515,6 +516,19 @@ public class ZombieSpawner : MonoBehaviour
         }
     }
 
+    private void AttachAllDeathHandlers()
+    {
+        for (int i = 0; i < activeEntries.Count; i++)
+        {
+            ZombieEntry entry = activeEntries[i];
+            if (entry.Health != null && entry.DeathHandler != null)
+            {
+                entry.Health.Died -= entry.DeathHandler;
+                entry.Health.Died += entry.DeathHandler;
+            }
+        }
+    }
+
     private void DetachAllDeathHandlers()
     {
         for (int i = 0; i < activeEntries.Count; i++)
@@ -541,8 +555,11 @@ public class ZombieSpawner : MonoBehaviour
                 : (goldenAngle + attempt * 53f + UnityEngine.Random.Range(-22f, 22f)) % 360f;
 
             int band = (spawnCounter + attempt) % 3;
-            float bandMin = band == 0 ? minSpawnDistance : (band == 1 ? 46f : 66f);
-            float bandMax = band == 0 ? 46f : (band == 1 ? 66f : maxSpawnDistance);
+            float span = Mathf.Max(1f, maxSpawnDistance - minSpawnDistance);
+            float band1End = minSpawnDistance + span * 0.36f;
+            float band2End = minSpawnDistance + span * 0.62f;
+            float bandMin = band == 0 ? minSpawnDistance : (band == 1 ? band1End : band2End);
+            float bandMax = band == 0 ? band1End : (band == 1 ? band2End : maxSpawnDistance);
             float radius = UnityEngine.Random.Range(bandMin, bandMax);
 
             Vector3 dir = Quaternion.Euler(0f, angleDeg, 0f) * baseForward;

@@ -38,6 +38,7 @@ Shader "Shoot/FloodedWaterURP"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -48,6 +49,7 @@ Shader "Shoot/FloodedWaterURP"
                 float3 normalOS   : NORMAL;
                 float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
@@ -58,6 +60,7 @@ Shader "Shoot/FloodedWaterURP"
                 float2 uvB         : TEXCOORD2;
                 float3 normalWS    : TEXCOORD3;
                 float  fogFactor   : TEXCOORD4;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             TEXTURE2D(_BumpMap);
@@ -83,9 +86,11 @@ Shader "Shoot/FloodedWaterURP"
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
                 float3 posWS = TransformObjectToWorld(IN.positionOS.xyz);
 
-                float wavePhase = _Time.y * _WaveFreq;
+                float wavePhase = fmod(_Time.y, 1000.0) * (float)_WaveFreq;
                 float swell = sin(wavePhase + posWS.x * 0.45 + posWS.z * 0.35) * 0.65
                             + cos(wavePhase * 0.78 - posWS.x * 0.28 + posWS.z * 0.52) * 0.35;
                 posWS.y += swell * _WaveHeight;
@@ -94,8 +99,9 @@ Shader "Shoot/FloodedWaterURP"
                 OUT.positionHCS = TransformWorldToHClip(posWS);
 
                 float2 worldUV = posWS.xz * 0.085;
-                OUT.uvA = worldUV * _BumpMap_ST.xy * 0.25 + float2(_Time.y * _ScrollSpeed, _Time.y * _ScrollSpeed * 0.6);
-                OUT.uvB = worldUV * _BumpMap2_ST.xy * 0.40 + float2(-_Time.y * _ScrollSpeed * 0.75, _Time.y * _ScrollSpeed * 0.45);
+                float scrollTime = fmod(_Time.y, 1000.0) * (float)_ScrollSpeed;
+                OUT.uvA = worldUV * _BumpMap_ST.xy * 0.25 + float2(scrollTime, scrollTime * 0.6);
+                OUT.uvB = worldUV * _BumpMap2_ST.xy * 0.40 + float2(-scrollTime * 0.75, scrollTime * 0.45);
 
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionHCS.z);
@@ -104,6 +110,7 @@ Shader "Shoot/FloodedWaterURP"
 
             half4 frag(Varyings IN) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(IN);
                 half3 n1 = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uvA), _BumpScale);
                 half3 n2 = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap2, sampler_BumpMap2, IN.uvB), _BumpScale * 0.85h);
 
@@ -120,7 +127,7 @@ Shader "Shoot/FloodedWaterURP"
                 half3 H = normalize(L + V);
 
                 half ndotl = saturate(dot(N, L));
-                half spec = pow(saturate(dot(N, H)), _Shininess) * _SpecIntensity;
+                half spec = pow(max(saturate(dot(N, H)), 1e-4h), _Shininess) * _SpecIntensity;
 
                 half3 ambientSky = SampleSH(N) * 0.5h + _SkyColor.rgb * 0.65h;
                 half3 bodyColor = lerp(_DeepColor.rgb, _ShallowColor.rgb, saturate(ndotl * 0.55h + 0.35h));

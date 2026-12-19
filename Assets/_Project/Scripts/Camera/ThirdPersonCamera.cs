@@ -48,7 +48,10 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void Start()
     {
-        SetCursorLocked(true);
+        if (!BlockInput)
+        {
+            SetCursorLocked(true);
+        }
     }
 
     public void SetTarget(Transform newTarget)
@@ -114,7 +117,11 @@ public class ThirdPersonCamera : MonoBehaviour
         Vector3 desiredDir = -(rotation * Vector3.forward);
 
         float safeDistance = effectiveDistance;
-        if (Physics.SphereCast(focusPoint, 0.22f, desiredDir, out RaycastHit wallHit, effectiveDistance, GameLayers.CameraCollisionMask, QueryTriggerInteraction.Ignore))
+        if (Physics.CheckSphere(focusPoint, 0.18f, GameLayers.CameraCollisionMask, QueryTriggerInteraction.Ignore))
+        {
+            safeDistance = 0.8f;
+        }
+        else if (Physics.SphereCast(focusPoint, 0.22f, desiredDir, out RaycastHit wallHit, effectiveDistance, GameLayers.CameraCollisionMask, QueryTriggerInteraction.Ignore))
         {
             if (!wallHit.transform.IsChildOf(target))
             {

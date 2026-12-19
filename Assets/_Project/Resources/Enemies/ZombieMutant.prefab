@@ -872,7 +872,7 @@ MonoBehaviour:
   respawnOnDeath: 0
   healInPlaceOnZero: 0
   respawnDelay: 1.5
-  enableRegen: 1
+  enableRegen: 0
   regenDelay: 4
   regenRate: 15
 --- !u!114 &2027998831294958466

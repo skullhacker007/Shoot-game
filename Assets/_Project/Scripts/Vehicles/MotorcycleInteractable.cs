@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Conquerror.Interaction;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -15,11 +16,14 @@ public class MotorcycleInteractable : Interactable
     [SerializeField] private float ramMinSpeed = 4.5f;
     [SerializeField] private float ramBaseDamage = 85f;
 
+    private static readonly Collider[] RamHitBuffer = new Collider[16];
+    private readonly HashSet<Health> rammedTargets = new HashSet<Health>();
+    private readonly Dictionary<Health, float> ramTargetCooldowns = new Dictionary<Health, float>();
+
     private Behaviour vehicleBehaviour;
     private Rigidbody body;
     private Transform seat;
     private GameObject rider;
-    private float nextRamHitTime;
 
     public static MotorcycleInteractable ActiveInstance { get; private set; }
     public bool IsOccupied => rider != null;
@@ -79,6 +83,11 @@ public class MotorcycleInteractable : Interactable
 
     private void OnDestroy()
     {
+        if (rider != null)
+        {
+            Dismount(restoreOnFootControls: true);
+        }
+
         if (ActiveInstance == this)
         {
             ActiveInstance = null;
@@ -87,7 +96,7 @@ public class MotorcycleInteractable : Interactable
 
     private void FixedUpdate()
     {
-        if (rider == null || body == null || Time.time < nextRamHitTime)
+        if (rider == null || body == null)
         {
             return;
         }
@@ -98,33 +107,42 @@ public class MotorcycleInteractable : Interactable
             return;
         }
 
-        // Ram check ahead of the front wheel to knock back and damage zombies cleanly.
+        // Ram check ahead of the front wheel to knock back and damage zombies cleanly (per-target cooldown).
         Vector3 probePos = transform.position + transform.forward * 1.15f + Vector3.up * 0.7f;
-        Collider[] hits = Physics.OverlapSphere(probePos, 0.95f, GameLayers.MeleeHitMask, QueryTriggerInteraction.Ignore);
-        if (hits.Length == 0)
+        int hitCount = Physics.OverlapSphereNonAlloc(probePos, 0.95f, RamHitBuffer, GameLayers.MeleeHitMask, QueryTriggerInteraction.Ignore);
+        if (hitCount == 0)
         {
             return;
         }
 
-        bool hitAny = false;
+        float now = Time.time;
         float dmg = ramBaseDamage * Mathf.Clamp(speed / 8f, 0.6f, 2.2f);
-        for (int i = 0; i < hits.Length; i++)
+        rammedTargets.Clear();
+
+        for (int i = 0; i < hitCount; i++)
         {
-            Health target = hits[i].GetComponentInParent<Health>();
-            if (target == null || target.IsDead || target.gameObject == rider)
+            Collider col = RamHitBuffer[i];
+            if (col == null) continue;
+            Health target = col.GetComponentInParent<Health>();
+            if (target == null || target.IsDead || target.gameObject == rider || !rammedTargets.Add(target))
             {
                 continue;
             }
 
+            if (ramTargetCooldowns.TryGetValue(target, out float readyAt) && now < readyAt)
+            {
+                continue;
+            }
+
+            ramTargetCooldowns[target] = now + 0.45f;
             target.TakeDamage(dmg, transform.forward, false);
             GameAudio.PlayMeleeHit(true, target.transform.position + Vector3.up * 1.0f);
             GameAudio.PlayHitmarker(target.IsDead, false);
-            hitAny = true;
         }
 
-        if (hitAny)
+        if (ramTargetCooldowns.Count > 32)
         {
-            nextRamHitTime = Time.time + 0.15f;
+            ramTargetCooldowns.Clear();
         }
     }
 
@@ -158,8 +176,11 @@ public class MotorcycleInteractable : Interactable
         if (vehicleBehaviour != null) vehicleBehaviour.enabled = false;
         if (body != null)
         {
-            body.linearVelocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
+            if (!body.isKinematic)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
             body.isKinematic = true;
         }
         prompt = "Ride Bike";
@@ -168,6 +189,9 @@ public class MotorcycleInteractable : Interactable
     private void Mount(GameObject player)
     {
         rider = player;
+
+        HumanController hc = player.GetComponent<HumanController>();
+        if (hc != null) hc.ResetForMount();
 
         PlayerControls.SetCharacterControllerEnabled(player, false);
         player.transform.SetParent(seat, false);
@@ -188,7 +212,7 @@ public class MotorcycleInteractable : Interactable
 
         if (player == null) return;
 
-        Vector3 exit = transform.position - transform.right * dismountSideOffset;
+        Vector3 exit = ResolveSafeDismountPosition(player);
         Vector3 ground = FloodedGroundsBackground.SampleSurfaceBelow(exit);
 
         player.transform.SetParent(null, true);
@@ -202,13 +226,49 @@ public class MotorcycleInteractable : Interactable
         }
     }
 
+    private Vector3 ResolveSafeDismountPosition(GameObject player)
+    {
+        Vector3[] offsets =
+        {
+            -transform.right * dismountSideOffset,
+            transform.right * dismountSideOffset,
+            -transform.forward * (dismountSideOffset + 0.5f),
+            transform.forward * (dismountSideOffset + 0.5f),
+        };
+
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            Vector3 candidate = transform.position + offsets[i];
+            Vector3 origin = transform.position + Vector3.up * 0.9f;
+            Vector3 target = candidate + Vector3.up * 0.9f;
+            Vector3 dir = target - origin;
+            float dist = dir.magnitude;
+            if (dist > 0.01f && Physics.Raycast(origin, dir / dist, dist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+            {
+                continue;
+            }
+            if (Physics.CheckSphere(candidate + Vector3.up * 0.9f, 0.32f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+            {
+                continue;
+            }
+            if (FloodedGroundsBackground.IsDeepWaterAt(candidate, out _))
+            {
+                continue;
+            }
+            return candidate;
+        }
+
+        return transform.position + Vector3.up * 0.25f;
+    }
+
     private void ComputeLocalBounds(out Vector3 min, out Vector3 max)
     {
         min = Vector3.one * float.MaxValue;
         max = Vector3.one * float.MinValue;
 
-        foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+        foreach (Renderer renderer in GetComponentsInChildren<Renderer>(false))
         {
+            if (!renderer.enabled) continue;
             Bounds world = renderer.bounds;
             Vector3 c = world.center;
             Vector3 e = world.extents;

@@ -62,6 +62,7 @@ public class PlayerWeapons : MonoBehaviour
     private float swingElapsed;
     private float swingDuration;
     private bool swingHitApplied;
+    private bool disabledOnDeath;
 
     public static float GetDisplayScale(string weaponName) => WeaponCatalog.GetDisplayScale(weaponName);
     public static bool IsFirearm(string weaponName) => WeaponCatalog.IsFirearm(weaponName);
@@ -96,15 +97,47 @@ public class PlayerWeapons : MonoBehaviour
         weaponIK.Initialize(transform, animator, humanController);
     }
 
+    private void OnDisable()
+    {
+        if (interactor != null) interactor.ItemPickedUp -= OnItemPickedUp;
+        isSwinging = false;
+        CancelReload();
+        if (equipped != null) equipped.SetActive(false);
+    }
+
     private void OnEnable()
     {
         if (interactor == null) interactor = GetComponent<Interactor>();
         if (interactor != null) interactor.ItemPickedUp += OnItemPickedUp;
+        if (!disabledOnDeath && equipped != null) equipped.SetActive(true);
     }
 
-    private void OnDisable()
+    /// <summary>Disables and hides all carried weapons (active and holstered) on death.</summary>
+    public void DisableAllWeapons()
     {
-        if (interactor != null) interactor.ItemPickedUp -= OnItemPickedUp;
+        disabledOnDeath = true;
+        isSwinging = false;
+        CancelReload();
+        holdingFirearm = false;
+        holdingMelee = false;
+        stanceWeight = 0f;
+        runCarryBlend = 0f;
+        recoilOffset = 0f;
+        currentAimPitch = 0f;
+        SetHolding(false, false);
+
+        if (equipped != null)
+        {
+            equipped.SetActive(false);
+        }
+        if (holstered != null)
+        {
+            holstered.SetActive(false);
+        }
+
+        WeaponsChanged?.Invoke();
+        AmmoChanged?.Invoke();
+        enabled = false;
     }
 
     private void Update()
@@ -123,7 +156,7 @@ public class PlayerWeapons : MonoBehaviour
         UpdateRunCarryBlend(dt);
         UpdateReload(dt);
 
-        if (!swimming)
+        if (!swimming && Cursor.lockState == CursorLockMode.Locked)
         {
             if (GameInput.SwapWeaponPressed) SwapWeapons();
             if (GameInput.DropWeaponPressed) Drop();
@@ -368,6 +401,15 @@ public class PlayerWeapons : MonoBehaviour
             if (dist > range) continue;
             if (dist > 0.01f && Vector3.Dot(transform.forward, toTarget / dist) < minDot) continue;
 
+            // Block melee strikes through solid walls/doors.
+            Vector3 targetCenter = col.bounds.center;
+            Vector3 losDir = targetCenter - origin;
+            float losDist = losDir.magnitude;
+            if (losDist > 0.05f && Physics.Raycast(origin, losDir / losDist, losDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+            {
+                continue;
+            }
+
             meleeHitSet.Add(targetHealth);
             targetHealth.TakeDamage(damage, transform.forward, false);
             bool killed = targetHealth.IsDead;
@@ -395,7 +437,7 @@ public class PlayerWeapons : MonoBehaviour
         {
             RaycastHit hit = AimHitBuffer[i];
             if (hit.transform.IsChildOf(transform)) continue;
-            if (Vector3.Dot(hit.point - transform.position, ray.direction) < 0.25f) continue;
+            if (Vector3.Dot(hit.point - transform.position, ray.direction) < -0.15f) continue;
 
             if (hit.distance < closestDist)
             {
@@ -439,6 +481,14 @@ public class PlayerWeapons : MonoBehaviour
         runCarryBlend = 0f;
 
         Vector3 muzzlePos = equipped.transform.TransformPoint(currentFirearm.MuzzleLocalPos);
+        Vector3 chestPos = transform.position + Vector3.up * 1.32f;
+        Vector3 toMuzzle = muzzlePos - chestPos;
+        float muzzleDist = toMuzzle.magnitude;
+        if (muzzleDist > 0.05f && Physics.Raycast(chestPos, toMuzzle / muzzleDist, out RaycastHit muzzleObstruct, muzzleDist, GameLayers.CombatHitMask, QueryTriggerInteraction.Ignore) && !muzzleObstruct.transform.IsChildOf(transform))
+        {
+            muzzlePos = chestPos + (toMuzzle / muzzleDist) * Mathf.Max(0.05f, muzzleObstruct.distance - 0.04f);
+        }
+
         Vector3 targetPoint = GetAimTargetPoint(out _);
         Vector3 aimForward = targetPoint - muzzlePos;
         if (aimForward.sqrMagnitude < 0.01f || Vector3.Dot(aimForward.normalized, transform.forward) < 0.1f)
@@ -460,7 +510,7 @@ public class PlayerWeapons : MonoBehaviour
             Bullet.Spawn(muzzlePos, shotDirection, transform, currentFirearm.Damage);
         }
 
-        if (crosshairUI == null) crosshairUI = FindFirstObjectByType<ShootingCrosshairUI>();
+        if (crosshairUI == null) crosshairUI = ShootingCrosshairUI.ActiveInstance;
         if (crosshairUI != null) crosshairUI.TriggerPulse();
 
         recoilOffset = Mathf.Min(recoilOffset + 0.035f, 0.06f);
@@ -534,7 +584,7 @@ public class PlayerWeapons : MonoBehaviour
         if (weaponPrefab != null)
         {
             // Bug fix: route through CollectWeaponPickup so owning the gun adds ammo instead of dropping it.
-            CollectWeaponPickup(itemId, DefaultStartingAmmo);
+            CollectWeaponPickup(itemId, WeaponCatalog.GetStartingAmmo(itemId));
             return;
         }
 
@@ -564,29 +614,37 @@ public class PlayerWeapons : MonoBehaviour
                 return;
             }
         }
+        else
+        {
+            // Ignore duplicate melee pickups already carried.
+            if ((equipped != null && equippedName == weaponName) || (holstered != null && holsteredName == weaponName))
+            {
+                return;
+            }
+        }
 
         Equip(weaponName, ammo);
     }
 
     public void Equip(string weaponName)
     {
-        Equip(weaponName, DefaultStartingAmmo);
+        Equip(weaponName, WeaponCatalog.GetStartingAmmo(weaponName));
     }
 
     public void Equip(string weaponName, int startingAmmo)
     {
-        CancelReload();
-        if (equipped != null)
-        {
-            if (holstered == null) HolsterActiveWeapon();
-            else Drop();
-        }
-
         GameObject prefab = WeaponPickup.GetWeaponPrefab(weaponName);
         if (prefab == null)
         {
             Debug.LogError($"PlayerWeapons: could not load '{WeaponPickup.ResourceFolder}{weaponName}' from Resources.");
             return;
+        }
+
+        CancelReload();
+        if (equipped != null)
+        {
+            if (holstered == null) HolsterActiveWeapon(notify: false);
+            else Drop();
         }
 
         Transform parent = weaponIK.GetHandAnchor();
@@ -606,7 +664,20 @@ public class PlayerWeapons : MonoBehaviour
             equippedReserveAmmo = 0;
         }
 
-        ActivateWeaponInstance(instance, weaponName);
+        if (isStowedForSwim)
+        {
+            equipped = instance;
+            equippedName = weaponName;
+            weaponIK.AttachToBack(equipped, equippedName);
+            holdingFirearm = WeaponCatalog.TryGetFirearm(weaponName, out currentFirearm);
+            holdingMelee = !holdingFirearm && WeaponCatalog.TryGetMelee(weaponName, out currentMelee);
+            SetHolding(false, false);
+            WeaponsChanged?.Invoke();
+        }
+        else
+        {
+            ActivateWeaponInstance(instance, weaponName);
+        }
         AmmoChanged?.Invoke();
     }
 
@@ -652,7 +723,7 @@ public class PlayerWeapons : MonoBehaviour
         AmmoChanged?.Invoke();
     }
 
-    private void HolsterActiveWeapon()
+    private void HolsterActiveWeapon(bool notify = true)
     {
         if (equipped == null) return;
         CancelReload();
@@ -667,8 +738,11 @@ public class PlayerWeapons : MonoBehaviour
         holdingFirearm = false; holdingMelee = false; isSwinging = false;
         stanceWeight = 0f; runCarryBlend = 0f; recoilOffset = 0f;
         SetHolding(false, false);
-        WeaponsChanged?.Invoke();
-        AmmoChanged?.Invoke();
+        if (notify)
+        {
+            WeaponsChanged?.Invoke();
+            AmmoChanged?.Invoke();
+        }
     }
 
     private void ActivateWeaponInstance(GameObject weaponObj, string weaponName)
@@ -718,16 +792,25 @@ public class PlayerWeapons : MonoBehaviour
         if (equipped == null) return;
         CancelReload();
 
-        Vector3 dropProbe = transform.position + transform.forward * 1.15f + Vector3.up * 0.6f;
+        Vector3 dropOrigin = transform.position + Vector3.up * 0.6f;
+        float dropDist = 1.15f;
+        if (Physics.Raycast(dropOrigin, transform.forward, out RaycastHit wallHit, dropDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+        {
+            dropDist = Mathf.Max(0.25f, wallHit.distance - 0.25f);
+        }
+        Vector3 dropProbe = dropOrigin + transform.forward * dropDist;
         Vector3 dropSurface = FloodedGroundsBackground.SampleSurfaceBelow(dropProbe);
         // Bug fix: melee weapons drop with 0 ammo instead of DefaultStartingAmmo.
         int dropAmmo = holdingFirearm ? (equippedMagAmmo + equippedReserveAmmo) : 0;
-        WeaponPickup.Create(equippedName, dropSurface, dropAmmo);
+        if (WeaponPickup.Create(equippedName, dropSurface, dropAmmo) == null)
+        {
+            return;
+        }
 
         Destroy(equipped);
         equipped = null; equippedName = null; equippedMagAmmo = 0; equippedReserveAmmo = 0;
         holdingFirearm = false; holdingMelee = false; isSwinging = false;
-        stanceWeight = 0f; recoilOffset = 0f;
+        stanceWeight = 0f; runCarryBlend = 0f; currentAimPitch = 0f; recoilOffset = 0f;
 
         SetHolding(false, false);
         WeaponsChanged?.Invoke();

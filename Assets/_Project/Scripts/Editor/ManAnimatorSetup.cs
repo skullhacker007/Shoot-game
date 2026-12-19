@@ -50,7 +50,7 @@ public static class ManAnimatorSetup
 
     static ManAnimatorSetup()
     {
-        EditorApplication.delayCall += EnsureSetupIfNeeded;
+        // Setup is manual via Tools > Setup Man Animator so Inspector tuning is not overwritten on reload.
     }
 
     private static void EnsureSetupIfNeeded()
@@ -524,12 +524,23 @@ public static class ManAnimatorSetup
         AnimationClip attack)
     {
         EnsureDirectory(ControllerPath);
-        if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath) != null)
+        AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
+        if (controller != null)
         {
-            AssetDatabase.DeleteAsset(ControllerPath);
+            for (int i = controller.layers.Length - 1; i >= 0; i--)
+            {
+                controller.RemoveLayer(i);
+            }
+            for (int i = controller.parameters.Length - 1; i >= 0; i--)
+            {
+                controller.RemoveParameter(i);
+            }
+            controller.AddLayer("Base Layer");
         }
-
-        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+        else
+        {
+            controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+        }
         controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
         controller.AddParameter("MoveX", AnimatorControllerParameterType.Float);
         controller.AddParameter("MoveZ", AnimatorControllerParameterType.Float);
@@ -562,12 +573,23 @@ public static class ManAnimatorSetup
         AnimationClip jumpLand)
     {
         EnsureDirectory(ZombieControllerPath);
-        if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ZombieControllerPath) != null)
+        AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ZombieControllerPath);
+        if (controller != null)
         {
-            AssetDatabase.DeleteAsset(ZombieControllerPath);
+            for (int i = controller.layers.Length - 1; i >= 0; i--)
+            {
+                controller.RemoveLayer(i);
+            }
+            for (int i = controller.parameters.Length - 1; i >= 0; i--)
+            {
+                controller.RemoveParameter(i);
+            }
+            controller.AddLayer("Base Layer");
         }
-
-        AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(ZombieControllerPath);
+        else
+        {
+            controller = AnimatorController.CreateAnimatorControllerAtPath(ZombieControllerPath);
+        }
         controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
         controller.AddParameter(new AnimatorControllerParameter
         {
@@ -593,10 +615,11 @@ public static class ManAnimatorSetup
             EnsureDirectory(PrefabPath);
             if (AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath) != null)
             {
-                AssetDatabase.DeleteAsset(PrefabPath);
+                // Overwrite prefab contents in place to preserve existing .meta GUID.
+                File.Copy(PlayerSourcePath, PrefabPath, overwrite: true);
+                AssetDatabase.ImportAsset(PrefabPath, ImportAssetOptions.ForceUpdate);
             }
-
-            if (!AssetDatabase.CopyAsset(PlayerSourcePath, PrefabPath))
+            else if (!AssetDatabase.CopyAsset(PlayerSourcePath, PrefabPath))
             {
                 Debug.LogError($"ManAnimatorSetup: failed to copy '{PlayerSourcePath}' to '{PrefabPath}'.");
                 return;
@@ -688,13 +711,19 @@ public static class ManAnimatorSetup
             }
 
             Mesh sculpted = BuildFitMeshVariant(smr.sharedMesh, smr.bones, smr.name);
-            if (AssetDatabase.LoadAssetAtPath<Mesh>(targetPath) != null)
+            Mesh existingMesh = AssetDatabase.LoadAssetAtPath<Mesh>(targetPath);
+            if (existingMesh != null)
             {
-                AssetDatabase.DeleteAsset(targetPath);
+                EditorUtility.CopySerialized(sculpted, existingMesh);
+                Object.DestroyImmediate(sculpted);
+                EditorUtility.SetDirty(existingMesh);
+                smr.sharedMesh = existingMesh;
             }
-
-            AssetDatabase.CreateAsset(sculpted, targetPath);
-            smr.sharedMesh = sculpted;
+            else
+            {
+                AssetDatabase.CreateAsset(sculpted, targetPath);
+                smr.sharedMesh = sculpted;
+            }
         }
     }
 
@@ -983,6 +1012,7 @@ public static class ManAnimatorSetup
                 {
                     mat.SetFloat("_Smoothness", 0.9f);
                 }
+                ConfigureUrpTransparent(mat);
             }
             else
             {
@@ -1032,6 +1062,11 @@ public static class ManAnimatorSetup
         if (Mathf.Approximately(mode, 0f))
         {
             return alphaClip > 0.5f || mat.IsKeywordEnabled("_ALPHATEST_ON") || mat.renderQueue == (int)RenderQueue.AlphaTest;
+        }
+
+        if (Mathf.Approximately(mode, 1f))
+        {
+            return alphaClip < 0.5f || !mat.IsKeywordEnabled("_ALPHATEST_ON") || mat.renderQueue != (int)RenderQueue.AlphaTest;
         }
 
         if (mode >= 1.5f)
@@ -1651,14 +1686,24 @@ public static class ManAnimatorSetup
         }
 
         SerializedObject serializedInteractor = new SerializedObject(interactor);
-        serializedInteractor.FindProperty("mode").enumValueIndex = (int)DetectionMode.SphereClosestInFront;
-        serializedInteractor.FindProperty("maxDistance").floatValue = 2.5f;
-        serializedInteractor.FindProperty("sphereRadius").floatValue = 2.5f;
-        serializedInteractor.FindProperty("viewAngle").floatValue = 140f;
-        serializedInteractor.FindProperty("sphereOriginOffset").vector3Value = new Vector3(0f, 0.9f, 0f);
-        serializedInteractor.FindProperty("requireLineOfSight").boolValue = false;
-        serializedInteractor.FindProperty("triggerInteraction").enumValueIndex = (int)QueryTriggerInteraction.Collide;
-        serializedInteractor.FindProperty("key").enumValueIndex = (int)InteractKey.E;
+        void SetEnum(SerializedObject so, string name, int val) { var p = so.FindProperty(name); if (p != null) p.enumValueIndex = val; }
+        void SetFloat(SerializedObject so, string name, float val) { var p = so.FindProperty(name); if (p != null) p.floatValue = val; }
+        void SetBool(SerializedObject so, string name, bool val) { var p = so.FindProperty(name); if (p != null) p.boolValue = val; }
+        void SetVec3(SerializedObject so, string name, Vector3 val) { var p = so.FindProperty(name); if (p != null) p.vector3Value = val; }
+
+        SetEnum(serializedInteractor, "mode", (int)DetectionMode.SphereClosestInFront);
+        SetFloat(serializedInteractor, "maxDistance", 2.5f);
+        SetFloat(serializedInteractor, "sphereRadius", 2.5f);
+        SetFloat(serializedInteractor, "viewAngle", 140f);
+        SetVec3(serializedInteractor, "sphereOriginOffset", new Vector3(0f, 0.9f, 0f));
+        SetBool(serializedInteractor, "requireLineOfSight", false);
+        SetEnum(serializedInteractor, "triggerInteraction", (int)QueryTriggerInteraction.Collide);
+        SetEnum(serializedInteractor, "key", (int)InteractKey.E);
+        if (GameLayers.PickupLayer >= 0)
+        {
+            var maskProp = serializedInteractor.FindProperty("layerMask");
+            if (maskProp != null) maskProp.intValue = (1 << GameLayers.PickupLayer) | (1 << GameLayers.VehicleLayer) | 1;
+        }
         serializedInteractor.ApplyModifiedPropertiesWithoutUndo();
 
         Health health = prefabRoot.GetComponent<Health>();
@@ -1667,9 +1712,10 @@ public static class ManAnimatorSetup
             health = prefabRoot.AddComponent<Health>();
         }
         SerializedObject serializedHealth = new SerializedObject(health);
-        serializedHealth.FindProperty("maxHealth").floatValue = 100f;
-        serializedHealth.FindProperty("respawnOnDeath").boolValue = false;
-        serializedHealth.FindProperty("healInPlaceOnZero").boolValue = false;
+        SetFloat(serializedHealth, "maxHealth", 100f);
+        SetBool(serializedHealth, "respawnOnDeath", false);
+        SetBool(serializedHealth, "healInPlaceOnZero", false);
+        SetBool(serializedHealth, "enableRegen", false);
         serializedHealth.ApplyModifiedPropertiesWithoutUndo();
 
         if (prefabRoot.GetComponent<HumanController>() == null)

@@ -11,7 +11,7 @@ Guidance for Claude when working in this repo. The full project map, controls, w
 ## Code map
 All project-authored C# lives in three places: `Assets/_Project/`, `Assets/Conquerror/`, and a few small legacy scripts in `Assets/Flooded_Grounds/Scripts/`. The rest is third-party and listed under "Third-party code" below.
 
-### `Assets/_Project/Scripts/` (gameplay, no asmdef, compiles into Assembly-CSharp)
+- **`Assets/_Project/Scripts/`** (gameplay, compiled into `Shoot.Runtime.asmdef`; editor tools in `Editor/Shoot.Editor.asmdef`):
 Scripts are grouped by folder: `Core/` (spawner, loader, health), `Player/` (controller, weapons, inventory, controls), `Camera/`, `UI/` (crosshair, HUD), `Combat/` (bullets, zombies), `World/` (environment), `Pickups/`, `Vehicles/`, `Audio/`, and `Editor/`. Moving a script keeps its `.meta` (GUID) with it, so references in scenes and prefabs survive.
 - **`Core/CharacterSpawner.cs`**: a static class, not a MonoBehaviour. It spawns the player and runs the gameplay start gate. It runs on `[RuntimeInitializeOnLoadMethod(AfterSceneLoad)]`. The world, pickups, and UI are delegated to `WorldBootstrap`, `PickupSpawner`, and `HudBootstrap`. See "Runtime flow".
 - **`FloodedGroundsBackground.cs`**: MonoBehaviour that loads and cleans up `Scene_A`, sets the world look, caches spawn spots, places pickups, and exposes the world queries (`SampleSurfaceBelow`, `IsDeepWaterAt`, `TrySampleDryZombiePoint`, `TryFindDryGroundPoint`, `SampleGroundPosition`). It also owns the static `IsEnvironmentReady`, `HasWater`, and `WaterLevelY` (default 15.6).
@@ -23,7 +23,7 @@ Scripts are grouped by folder: `Core/` (spawner, loader, health), `Player/` (con
 - **`ShootingCrosshairUI.cs`**: builds a center dot on a ScreenSpaceOverlay canvas (sorting 105). It turns red when `GetAimTargetPoint` reports an enemy, checked every 0.05 s, and pulses on each shot.
 - **`Health.cs`**: shared health for the player and zombies. It has regen, a red hit tint via `MaterialPropertyBlock`, `HealthChanged` and `Died` events, and two recovery modes: `respawnOnDeath` and `healInPlaceOnZero`.
 - **`Bullet.cs`**: a static pooled projectile with a swept raycast. It also pools muzzle flash and impact sparks through a private `PooledSpark` component. Any hit on a `ZombieAI` uses the flesh impact sound, even when the zombie is already dead.
-- **`Pickups/WeaponPickup.cs`**: inherits from `WorldPickup`, which inherits from Conquerror `Interactable`. It has a 0.72 m trigger sphere, spins at 60°/s, and bobs by 0.055 m. Pressing the interact key calls `PlayerWeapons.Equip` and destroys the pickup.
+- **`Pickups/WeaponPickup.cs`**: inherits from `WorldPickup`, which inherits from Conquerror `Interactable`. It has a 0.72 m trigger sphere, spins at 60°/s, and bobs by 0.055 m. Pressing the interact key calls `PlayerWeapons.CollectWeaponPickup` and destroys the pickup.
 - **`ZombieAI.cs`**: a chaser that uses `CharacterController` and Humanoid IK. See "Gameplay values".
 - **`GameAudio.cs`**: a static class that synthesizes every sound effect at runtime (22050 Hz). The empty-magazine trigger click is silent (`PlayEmptyClick` is a no-op). Swim strokes are a soft floating-water wash that plays only while the player moves. Gunshots are layered per weapon (`GunProfile`: high-passed crack, a 4 ms mechanical click, a pitch-swept body thump, a low-passed blast, plus a two-tap slap-back echo). Zombie vocals use a sawtooth glottal source with three resonant formants (`VoiceProfile`), vibrato, jitter, breath and rasp. Each clip is normalized. It plays through a ring of 18 spatial `AudioSource`s on a `DontDestroyOnLoad` host.
 
@@ -41,7 +41,7 @@ Scripts are grouped by folder: `Core/` (spawner, loader, health), `Player/` (con
 - **`Editor/ResourceCopySetup.cs`**: copies the syringe and bike prefabs into `Assets/_Project/Resources/` on editor load. Also `Tools > Setup Pickup and Vehicle Resources`.
 - `[InitializeOnLoad]`. Its `EditorApplication.delayCall` runs `NeedsSetup()` on editor load. If setup is needed, it runs `Setup()`, which is also exposed as `Tools > Setup Man Animator`.
 - `Setup()` upgrades weapon and `Flooded_Grounds` materials to URP Lit (skipping `ATM_` and URP/Skybox/Particle/Hidden shaders). It adds `Scene_A` to build settings, builds `Animations/Man.controller` and `Zombie.controller`, and sets the player prefab (`Health` 100, `healInPlaceOnZero` false, `Interactor` as below).
-- Enemy prefabs: it copies `ShirtlessZombie_FREE_URP.prefab` and `ZombieMale_AAB_URP.prefab` into `Resources/Enemies/`, then sets `CharacterController`, `Health` (100 HP, no respawn, no heal-in-place), and `ZombieAI`.
+- **Enemy prefabs**: `EnemySetup.cs` builds 4 zombie prefabs (`ShirtlessZombie`, `ZombieMale`, `ZombieMutant`, `FatZombie`) into `Resources/Enemies/` from `ZombieCatalog` (`Resources/Config/ZombieCatalog`). Player prefab is `Characters/Adventure_Male` (fallback `Characters/Human_BasicMotionsDummy_M`).
 - Clip sources: `Resources/Animations/Male/` (idle, walk, run, sprint, `Attack01` optional) and `Kevin Iglesias/Human Animations/…` for the directional walk and run sets, jump, fall, land, talk, and the hand-grip pose. Avatar masks come from `Kevin Iglesias/…/Avatar Masks/`.
 
 ### `Assets/_Project/Shaders/`
@@ -85,7 +85,7 @@ Demo code, not used by SampleScene: `Demo/Scripts/DemoFirstPersonController.cs` 
 
 ## Runtime flow
 1. **`CharacterSpawner`** runs after the scene loads. It skips if a `HumanController` or `Interactor` already exists, or if the active scene is `Scene_A`. Otherwise it:
-   - sets `Application.targetFrameRate = 120` and turns off vSync;
+   - sets `Application.targetFrameRate = 60` and `QualitySettings.vSyncCount = 1`;
    - turns off shadows on all lights;
    - adds a `RuntimeGround` plane if nothing is under the origin;
    - instantiates `Characters/Human_BasicMotionsDummy_M` as `Man`, with `KeyRing`, `Interactor` (`SphereClosestInFront`, 2.5 m), `Health` (100 HP, no regen, zero = game over), `PlayerInventory`, `HumanController`, and `PlayerWeapons` added if missing;
@@ -102,8 +102,8 @@ Demo code, not used by SampleScene: `Demo/Scripts/DemoFirstPersonController.cs` 
    - it caches `BuildingSpots` (prioritized wood floors, 7 m spacing; other buildings, 8 m) and `OpenGroundSpots` (18 m terrain grid with ±6 m jitter);
    - it moves the player to a dry spot, sets the player's spawn point, and points the camera at the player;
    - it places all `WeaponPickup`s (68% on buildings, the rest on open ground);
-   - it destroys `RuntimeGround`, sets `IsEnvironmentReady = true`, and calls `ZombieSpawner.InitializeForEnvironment`.
-3. **`ZombieSpawner.Start`** spawns immediately only when no `FloodedGroundsBackground` exists, or it is already ready. Otherwise it waits for step 2 to call `InitializeForEnvironment`.
+   - it destroys `RuntimeGround`, sets `IsEnvironmentReady = true`, and, only when `GameLoader` is not managing the load, calls `ZombieSpawner.BeginGameplaySpawning`.
+3. **`ZombieSpawner.Update`** spawns only after `BeginGameplaySpawning` has run (from `CharacterSpawner.StartGameplay` at the end of `GameLoader`, or from step 2 outside the loader) and `FloodedGroundsBackground.IsEnvironmentReady` is true. It skips frames while the player is in water, and retries every 0.25 s when a frame places nothing.
 
 ## Gameplay values (confirm in code before changing)
 - **Player movement** (`HumanController`): walk 1.6, run 3.8 (Ctrl), sprint 6.2 (Shift, standing only), crouch 2.0 / crouch-run 2.9, prone 1.15, swim 1.65 / fast swim 2.45 m/s. Turn speed 640°/s (1080° while aiming). Jump height 1.2 m, gravity −18.
@@ -116,7 +116,7 @@ Demo code, not used by SampleScene: `Demo/Scripts/DemoFirstPersonController.cs` 
 - **Firearms** (`PlayerWeapons`, damage / fire interval / pellets / spread°): `M1911` 30 / 0.20 s / 1 / 0.7, semi. `Uzi` 20 / 0.075 / 1 / 1.6, auto. `AK74` 26 / 0.10 / 1 / 0.9, auto. `M4_8` 25 / 0.09 / 1 / 0.8, auto. `Bennelli_M4` 18 × 5 pellets / 0.60 / 3.2, semi. Each is pooled as a `Bullet` at 85 m/s with a 1.8 s lifetime.
 - **Melee** (light / heavy damage, range): `Sword01` 35 / 60, 2.3 m. `Axe01` 40 / 68, 2.2 m. `TH_Sword03` 48 / 78, 2.7 m, two-handed. Unarmed 20 / 30 (1.8 m). Firearm bash 35 (2.0 m).
 - **Melee hit**: a sphere overlap placed 0.45 × range ahead, applied at 42% of the swing. Light swings last 0.28 s, heavy 0.28 s (firearm bash) or 0.36 s.
-- **No ammo or reload** code exists in `PlayerWeapons.cs`.
+- **Magazine & reload** (`PlayerWeapons.cs`, `WeaponConfig.cs`): firearms track magazine and reserve ammo (`R` / gamepad West reloads; empty mag auto-reloads when reserve > 0). Default starting ammo is `50`.
 - **Bullets**: 85 m/s, 1.8 s lifetime. Swept raycast, ignores the shooter's hierarchy. Hits call `Health.TakeDamage` and push rigidbodies with 6 N·s impulses. Aim comes from a center-screen ray, up to 150 m.
 - **Camera** (`ThirdPersonCamera`): distance 4.6, range 2.2–9 (scroll zoom step 0.5), pitch clamped −35…65°, mouse sensitivity 0.16, follow smoothing 22, shoulder offset 0.42 m. Hold `Z`: FOV 34°, distance 2.4, shoulder 0.7, look ×0.55, blend speed 10. Height follows `HumanController.CameraFocusHeight` (1.48 standing, 0.98 crouch, 0.48 prone, 1.22 swim). `Esc` or Left Alt toggles the cursor, and Left Click re-locks it.
 - **Interaction**: `E` picks up items and mounts or dismounts the bike, within 2.5 m of the sphere in front of the player (view angle 140°, no line-of-sight check). `Tab` swaps the held weapon with the back-holstered one. `Q` drops the held weapon onto the surface 1.15 m ahead.

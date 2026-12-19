@@ -97,7 +97,7 @@ public static class CharacterSpawner
         }
 
         // Do not spawn inside Scene_A or LoaderScene when opened directly.
-        if (activeScene.name == "Scene_A" ||
+        if (activeScene.name == GameConstants.FloodedGroundsSceneName ||
             activeScene.name == GameLoader.LoaderSceneName ||
             Object.FindFirstObjectByType<GameLoader>() != null)
         {

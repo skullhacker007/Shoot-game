@@ -22,6 +22,8 @@ public sealed class BlobShadow : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
     {
+        if (sharedMaterial != null) { Destroy(sharedMaterial); }
+        if (sharedTexture != null) { Destroy(sharedTexture); }
         sharedMaterial = null;
         sharedTexture = null;
         sharedQuadMesh = null;
@@ -84,7 +86,8 @@ public sealed class BlobShadow : MonoBehaviour
             float height = Mathf.Max(0f, transform.position.y - hit.point.y);
             float scaleFactor = Mathf.Clamp(1f - height * 0.22f, 0.45f, 1f);
             shadowTransform.position = hit.point + hit.normal * 0.03f;
-            shadowTransform.rotation = Quaternion.LookRotation(-hit.normal, Vector3.forward);
+            Vector3 upHint = Mathf.Abs(Vector3.Dot(hit.normal, Vector3.forward)) > 0.95f ? Vector3.up : Vector3.forward;
+            shadowTransform.rotation = Quaternion.LookRotation(-hit.normal, upHint);
             shadowTransform.localScale = new Vector3(radius * 2f * scaleFactor, radius * 2f * scaleFactor, 1f);
             if (!shadowRenderer.enabled)
             {
@@ -138,6 +141,10 @@ public sealed class BlobShadow : MonoBehaviour
         if (sharedMaterial == null)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
+            if (shader == null)
+            {
+                return;
+            }
             sharedMaterial = new Material(shader) { name = "SharedBlobShadowMat" };
             if (sharedMaterial.HasProperty("_BaseMap")) sharedMaterial.SetTexture("_BaseMap", sharedTexture);
             if (sharedMaterial.HasProperty("_MainTex")) sharedMaterial.SetTexture("_MainTex", sharedTexture);

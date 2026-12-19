@@ -35,7 +35,7 @@ public static class ResourceCopySetup
 
     private static void EnsureCopies()
     {
-        if (Application.isPlaying)
+        if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isUpdating)
         {
             return;
         }
@@ -55,8 +55,14 @@ public static class ResourceCopySetup
             }
 
             EnsureFolder(Path.GetDirectoryName(target).Replace('\\', '/'));
-            AssetDatabase.CopyAsset(source, target);
-            changed = true;
+            if (AssetDatabase.CopyAsset(source, target))
+            {
+                changed = true;
+            }
+            else
+            {
+                Debug.LogError($"ResourceCopySetup: failed to copy '{source}' to '{target}'.");
+            }
         }
 
         if (changed)

@@ -92,6 +92,7 @@ public class WeaponPickup : WorldPickup
 
     [SerializeField] private string weaponName;
     [SerializeField] private int ammoCount = WeaponCatalog.DefaultStartingAmmo;
+    private bool collected;
 
     public string WeaponName => weaponName;
     public int AmmoCount => ammoCount;
@@ -132,10 +133,9 @@ public class WeaponPickup : WorldPickup
             renderer.receiveShadows = false;
         }
 
-        MakeTriggerCollider(pickupObject);
-
         WeaponPickup pickup = pickupObject.AddComponent<WeaponPickup>();
-        pickup.Configure(weaponName, ammoCount);
+        int resolvedAmmo = WeaponCatalog.IsFirearm(weaponName) ? ammoCount : 0;
+        pickup.Configure(weaponName, resolvedAmmo);
         pickup.PlaceOnSurface(surfacePosition);
 
         if (pickupObject.GetComponent<InteractableHighlight>() == null)
@@ -155,12 +155,15 @@ public class WeaponPickup : WorldPickup
 
     protected override void HandleInteract(Interactor interactor)
     {
-        PlayerWeapons weapons = interactor != null ? interactor.GetComponentInParent<PlayerWeapons>() : null;
-        if (weapons != null)
-        {
-            weapons.CollectWeaponPickup(weaponName, ammoCount);
-        }
+        if (collected || interactor == null) return;
+        Health playerHealth = interactor.GetComponentInParent<Health>();
+        if (playerHealth != null && playerHealth.IsDead) return;
 
+        PlayerWeapons weapons = interactor.GetComponentInParent<PlayerWeapons>();
+        if (weapons == null) return;
+
+        collected = true;
+        weapons.CollectWeaponPickup(weaponName, ammoCount);
         Destroy(gameObject);
     }
 }

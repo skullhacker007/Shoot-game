@@ -14,7 +14,6 @@ public static class ProjectVerification
     {
         try
         {
-            ConfigAssetSetup.GenerateAll();
             VerifyScenePaths();
             VerifyLayers();
             VerifyCatalogs();

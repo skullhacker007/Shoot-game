@@ -142,6 +142,26 @@ public static class GameInput
             asset = null;
             playerMap = null;
         }
+
+        moveAction = null;
+        lookAction = null;
+        scrollAction = null;
+        jumpAction = null;
+        sprintAction = null;
+        walkRunToggleAction = null;
+        crouchAction = null;
+        proneAction = null;
+        fireAction = null;
+        heavyAttackAction = null;
+        reloadAction = null;
+        zoomAction = null;
+        swapWeaponAction = null;
+        dropWeaponAction = null;
+        healAction = null;
+        talkAction = null;
+        pauseAction = null;
+        toggleCursorAction = null;
+        confirmAction = null;
     }
 
     public static Vector2 Move { get { EnsureInitialized(); return moveAction.ReadValue<Vector2>(); } }

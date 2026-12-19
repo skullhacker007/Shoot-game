@@ -29,11 +29,8 @@ struct Input {
 
 void WavingGrassVert2 (inout appdata_full v)
 {
-	// Strictly lock bottom vertices on the land; only top blade tips sway gently in the wind.
-	float tipMask = smoothstep(0.32, 0.95, saturate(v.texcoord.y));
-	v.color.a = v.color.r * tipMask * tipMask;
-	float waveAmount = v.color.a * _WaveAndDistance.z;
-	v.color = TerrainWaveGrass (v.vertex, waveAmount, v.color);
+	// Keep all terrain grass and land vertices completely static (no wind movement).
+	v.color.a = 1.0;
 }
 
 

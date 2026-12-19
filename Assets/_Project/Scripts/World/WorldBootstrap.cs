@@ -51,6 +51,7 @@ public static class WorldBootstrap
 
         GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
         ground.name = "RuntimeGround";
+        if (GameLayers.EnvironmentLayer >= 0) ground.layer = GameLayers.EnvironmentLayer;
         ground.transform.position = Vector3.zero;
         ground.transform.localScale = new Vector3(10f, 1f, 10f);
 
@@ -63,7 +64,10 @@ public static class WorldBootstrap
             Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
             if (urpLit != null)
             {
-                runtimeGroundMaterial ??= new Material(urpLit) { name = "RuntimeGroundMat" };
+                if (runtimeGroundMaterial == null)
+                {
+                    runtimeGroundMaterial = new Material(urpLit) { name = "RuntimeGroundMat" };
+                }
                 runtimeGroundMaterial.color = new Color(0.26f, 0.28f, 0.31f, 1f);
                 renderer.sharedMaterial = runtimeGroundMaterial;
             }

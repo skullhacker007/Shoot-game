@@ -86,8 +86,10 @@ public class HumanController : MonoBehaviour
     private float runUprightBlend;
     private float activeWaterSurfaceY;
     private Vector3 currentPlanarVelocity;
+    private bool isDead;
 
     public StanceMode CurrentStance => currentStance;
+    public bool IsDead => isDead;
     public bool IsCrouching => currentStance == StanceMode.Crouching;
     public bool IsProne => currentStance == StanceMode.Prone;
     public bool IsSwimming => currentStance == StanceMode.Swimming;
@@ -158,6 +160,12 @@ public class HumanController : MonoBehaviour
             return;
         }
 
+        if (isDead)
+        {
+            UpdateDeathSleep(dt);
+            return;
+        }
+
         UpdateWaterAndStance(dt);
         UpdateColliderForStance(dt);
 
@@ -202,7 +210,7 @@ public class HumanController : MonoBehaviour
             Cursor.lockState == CursorLockMode.Locked &&
             currentStance != StanceMode.Swimming &&
             currentStance != StanceMode.Prone &&
-            (playerWeapons == null || !playerWeapons.IsHoldingFirearm))
+            playerWeapons == null)
         {
             animator.SetTrigger(AttackHash);
         }
@@ -262,7 +270,9 @@ public class HumanController : MonoBehaviour
                 {
                     Vector3 pos = transform.position;
                     pos.y = 0f;
+                    controller.enabled = false;
                     transform.position = pos;
+                    controller.enabled = true;
                     verticalVelocity = 0f;
                     grounded = true;
                 }
@@ -316,7 +326,7 @@ public class HumanController : MonoBehaviour
             float surfaceY = FloodedGroundsBackground.SampleSurfaceBelow(transform.position + Vector3.up * 0.6f).y;
             if (!FloodedGroundsBackground.HasWater || surfaceY >= checkSurfaceY - 0.50f)
             {
-                currentStance = StanceMode.Standing;
+                currentStance = CanStandUp() ? StanceMode.Standing : StanceMode.Crouching;
             }
         }
 
@@ -483,10 +493,90 @@ public class HumanController : MonoBehaviour
         controller.skinWidth = 0.05f;
     }
 
+    /// <summary>Stops player control and smoothly collapses into the flat-on-back sleep/death posture.</summary>
+    public void TriggerDeathSleep()
+    {
+        if (isDead)
+        {
+            return;
+        }
+
+        isDead = true;
+        currentStance = StanceMode.Prone;
+        crouchBlend = 0f;
+        swimBlend = 0f;
+        runUprightBlend = 0f;
+        proneBellyBlend = 0f;
+        IsSprinting = false;
+        currentPlanarVelocity = Vector3.zero;
+        ApplyControllerDimensions(0.52f, 0.26f);
+
+        if (animator != null)
+        {
+            animator.SetFloat(SpeedHash, 0f);
+            animator.SetFloat(MoveXHash, 0f);
+            animator.SetFloat(MoveZHash, 0f);
+            animator.SetBool(IsGroundedHash, true);
+        }
+    }
+
+    private void UpdateDeathSleep(float dt)
+    {
+        crouchBlend = 0f;
+        swimBlend = 0f;
+        runUprightBlend = 0f;
+        proneBellyBlend = 0f;
+        proneBlend = Mathf.MoveTowards(proneBlend, 1f, 2.2f * dt);
+
+        if (controller != null && controller.enabled)
+        {
+            bool grounded = CheckGrounded(allowSlopeSnap: true);
+            verticalVelocity = grounded && verticalVelocity < 0f ? -2f : verticalVelocity + gravity * dt;
+            controller.Move(Vector3.up * (verticalVelocity * dt));
+        }
+
+        if (animator != null)
+        {
+            animator.SetFloat(SpeedHash, 0f, 0.1f, dt);
+            animator.SetFloat(MoveXHash, 0f, 0.1f, dt);
+            animator.SetFloat(MoveZHash, 0f, 0.1f, dt);
+            animator.SetBool(IsGroundedHash, true);
+        }
+    }
+
+    /// <summary>Resets stance and locomotion animation when mounting a vehicle.</summary>
+    public void ResetForMount()
+    {
+        currentStance = StanceMode.Standing;
+        crouchBlend = 0f;
+        proneBlend = 0f;
+        swimBlend = 0f;
+        proneBellyBlend = 0f;
+        verticalVelocity = 0f;
+        currentPlanarVelocity = Vector3.zero;
+        ApplyControllerDimensions(1.8f, 0.3f);
+        if (animator != null)
+        {
+            animator.SetFloat(SpeedHash, 0f);
+            animator.SetFloat(MoveXHash, 0f);
+            animator.SetFloat(MoveZHash, 0f);
+            animator.SetBool(IsGroundedHash, true);
+        }
+    }
+
     private bool CanStandUp()
     {
-        Vector3 origin = transform.position + Vector3.up * controller.height;
-        return !Physics.SphereCast(origin, 0.25f, Vector3.up, out _, 0.65f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+        const float radius = 0.25f;
+        float topY = transform.position.y + Mathf.Max(controller.height, radius * 2f);
+        float targetTopY = transform.position.y + 1.8f;
+        float castDistance = Mathf.Max(0f, (targetTopY - radius) - (topY - radius));
+        if (castDistance <= 0.001f)
+        {
+            return true;
+        }
+
+        Vector3 origin = new Vector3(transform.position.x, topY - radius, transform.position.z);
+        return !Physics.SphereCast(origin, radius, Vector3.up, out _, castDistance, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
     }
 
     private void OnAnimatorIK(int layerIndex)
@@ -619,7 +709,7 @@ public class HumanController : MonoBehaviour
             return;
         }
 
-        bool isAimingFirearm = playerWeapons != null && playerWeapons.IsHoldingFirearm;
+        bool isAimingFirearm = !isDead && playerWeapons != null && playerWeapons.IsHoldingFirearm;
         bool moving = currentPlanarVelocity.sqrMagnitude > 0.04f;
 
         Vector3 hipsPos = hipsBone.position;

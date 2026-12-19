@@ -36,9 +36,18 @@ namespace Conquerror.Interaction.UI
             ringSprite = null;
         }
 
+        float nextInteractorSearchTime;
+
         void Update()
         {
-            if (interactor == null) return;
+            if (Time.timeScale <= 0f) return;
+            if (interactor == null)
+            {
+                if (Time.unscaledTime < nextInteractorSearchTime) return;
+                nextInteractorSearchTime = Time.unscaledTime + 0.5f;
+                interactor = FindFirstObjectByType<Interactor>();
+                if (interactor == null) return;
+            }
 
             IInteractable target = interactor.Focused;
             string prompt = target != null ? target.GetPrompt(interactor) : null;

@@ -10,6 +10,7 @@ public class SyringePickup : WorldPickup
     public const string ResourcePath = GameConstants.SyringeResourcePath;
 
     private static GameObject cachedPrefab;
+    private bool collected;
 
     protected override float MinClearanceBelowPivot => 0.05f;
     protected override float BobAmplitude => 0.04f;
@@ -61,12 +62,17 @@ public class SyringePickup : WorldPickup
 
     protected override void HandleInteract(Interactor interactor)
     {
-        PlayerInventory inventory = interactor != null ? interactor.GetComponentInParent<PlayerInventory>() : null;
+        if (collected || interactor == null) return;
+        Health playerHealth = interactor.GetComponentInParent<Health>();
+        if (playerHealth != null && playerHealth.IsDead) return;
+
+        PlayerInventory inventory = interactor.GetComponentInParent<PlayerInventory>();
         if (inventory == null)
         {
             return;
         }
 
+        collected = true;
         inventory.AddSyringes(1);
         Destroy(gameObject);
     }

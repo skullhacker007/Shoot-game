@@ -472,10 +472,11 @@ public static class EnemySetup
         EnsureDirectory(archetype.ResourcePrefabPath);
         if (AssetDatabase.LoadAssetAtPath<GameObject>(archetype.ResourcePrefabPath) != null)
         {
-            AssetDatabase.DeleteAsset(archetype.ResourcePrefabPath);
+            // Overwrite prefab contents in place to preserve existing .meta GUID.
+            File.Copy(archetype.SourcePrefabPath, archetype.ResourcePrefabPath, overwrite: true);
+            AssetDatabase.ImportAsset(archetype.ResourcePrefabPath, ImportAssetOptions.ForceUpdate);
         }
-
-        if (!AssetDatabase.CopyAsset(archetype.SourcePrefabPath, archetype.ResourcePrefabPath))
+        else if (!AssetDatabase.CopyAsset(archetype.SourcePrefabPath, archetype.ResourcePrefabPath))
         {
             Debug.LogError($"EnemySetup: failed to copy '{archetype.SourcePrefabPath}' to '{archetype.ResourcePrefabPath}'.");
             return;
@@ -525,9 +526,14 @@ public static class EnemySetup
             health = prefabRoot.AddComponent<Health>();
         }
         SerializedObject serializedHealth = new SerializedObject(health);
-        serializedHealth.FindProperty("maxHealth").floatValue = archetype.MaxHealth;
-        serializedHealth.FindProperty("respawnOnDeath").boolValue = false;
-        serializedHealth.FindProperty("healInPlaceOnZero").boolValue = false;
+        SerializedProperty maxHealthProp = serializedHealth.FindProperty("maxHealth");
+        SerializedProperty respawnProp = serializedHealth.FindProperty("respawnOnDeath");
+        SerializedProperty healInPlaceProp = serializedHealth.FindProperty("healInPlaceOnZero");
+        SerializedProperty enableRegenProp = serializedHealth.FindProperty("enableRegen");
+        if (maxHealthProp != null) maxHealthProp.floatValue = archetype.MaxHealth;
+        if (respawnProp != null) respawnProp.boolValue = false;
+        if (healInPlaceProp != null) healInPlaceProp.boolValue = false;
+        if (enableRegenProp != null) enableRegenProp.boolValue = false;
         serializedHealth.ApplyModifiedPropertiesWithoutUndo();
 
         ZombieAI ai = prefabRoot.GetComponent<ZombieAI>();
@@ -536,13 +542,18 @@ public static class EnemySetup
             ai = prefabRoot.AddComponent<ZombieAI>();
         }
         SerializedObject serializedAi = new SerializedObject(ai);
-        serializedAi.FindProperty("moveSpeed").floatValue = archetype.MoveSpeed;
-        serializedAi.FindProperty("patrolSpeed").floatValue = archetype.PatrolSpeed;
-        serializedAi.FindProperty("chaseRange").floatValue = archetype.ChaseRange;
-        serializedAi.FindProperty("attackRange").floatValue = archetype.AttackRange;
-        serializedAi.FindProperty("attackHitRadius").floatValue = archetype.AttackHitRadius;
-        serializedAi.FindProperty("attackDamagePercent").floatValue = archetype.AttackDamagePercent;
-        serializedAi.FindProperty("attackCooldown").floatValue = archetype.AttackCooldown;
+        void SetFloat(string propName, float val)
+        {
+            SerializedProperty prop = serializedAi.FindProperty(propName);
+            if (prop != null) prop.floatValue = val;
+        }
+        SetFloat("moveSpeed", archetype.MoveSpeed);
+        SetFloat("patrolSpeed", archetype.PatrolSpeed);
+        SetFloat("chaseRange", archetype.ChaseRange);
+        SetFloat("attackRange", archetype.AttackRange);
+        SetFloat("attackHitRadius", archetype.AttackHitRadius);
+        SetFloat("attackDamagePercent", archetype.AttackDamagePercent);
+        SetFloat("attackCooldown", archetype.AttackCooldown);
         serializedAi.ApplyModifiedPropertiesWithoutUndo();
 
         foreach (Renderer renderer in prefabRoot.GetComponentsInChildren<Renderer>(true))

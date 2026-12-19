@@ -63,7 +63,10 @@ namespace Conquerror.Interaction
 
                     if (!on)
                     {
-                        target.SetPropertyBlock(null, i);
+                        target.GetPropertyBlock(block, i);
+                        if (material.HasProperty(BaseColorId)) block.SetColor(BaseColorId, material.GetColor(BaseColorId));
+                        if (material.HasProperty(ColorId)) block.SetColor(ColorId, material.GetColor(ColorId));
+                        target.SetPropertyBlock(block, i);
                         continue;
                     }
 

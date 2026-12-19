@@ -27,7 +27,7 @@ namespace Conquerror.Interaction
                 ButtonControl control = GetControl();
                 if (control != null && control.wasPressedThisFrame) return true;
                 Gamepad pad = Gamepad.current;
-                return pad != null && pad.buttonWest.wasPressedThisFrame;
+                return pad != null && pad.buttonNorth.wasPressedThisFrame;
             }
         }
 
@@ -38,7 +38,7 @@ namespace Conquerror.Interaction
                 ButtonControl control = GetControl();
                 if (control != null && control.isPressed) return true;
                 Gamepad pad = Gamepad.current;
-                return pad != null && pad.buttonWest.isPressed;
+                return pad != null && pad.buttonNorth.isPressed;
             }
         }
 

@@ -39,8 +39,24 @@ public static class WorldMaterialUpgrader
 
     public static bool IsWaterObject(Renderer renderer)
     {
+        if (renderer == null)
+        {
+            return false;
+        }
+
         string objName = renderer.gameObject.name;
-        if (objName.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        if (objName.IndexOf("Syringe", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("Bottle", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("Tank", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("Tower", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("Well", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("Barrel", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return false;
+        }
+
+        if (objName.IndexOf("WaterPlane", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("WaterSurface", System.StringComparison.OrdinalIgnoreCase) >= 0)
         {
             return true;
         }
@@ -48,7 +64,15 @@ public static class WorldMaterialUpgrader
         Material[] mats = renderer.sharedMaterials;
         for (int i = 0; i < mats.Length; i++)
         {
-            if (mats[i] != null && mats[i].name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            Material m = mats[i];
+            if (m == null) continue;
+            if (m.shader != null && m.shader.name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            if (m.name.IndexOf("WaterPlane", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                m.name.IndexOf("PBR_Water", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                m.name.IndexOf("FloodedWater", System.StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
             }
@@ -59,15 +83,14 @@ public static class WorldMaterialUpgrader
 
     public static bool IsGrassMaterial(string objectName, string materialName)
     {
-        return materialName.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-               objectName.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        return materialName.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     public static Material BuildRealisticWaterMaterial(Material sourceMat, Shader waterShader)
     {
         if (waterShader == null)
         {
-            return sourceMat;
+            return null;
         }
 
         Material mat = Track(new Material(waterShader) { name = "FloodedWater_URP" });
@@ -92,6 +115,11 @@ public static class WorldMaterialUpgrader
 
     public static Material BuildTopWindGrassMaterial(Material sourceMat, Shader grassShader)
     {
+        if (sourceMat == null || grassShader == null)
+        {
+            return sourceMat;
+        }
+
         Material windMat = Track(new Material(grassShader)
         {
             name = sourceMat.name + "_TopWindURP",
@@ -121,6 +149,11 @@ public static class WorldMaterialUpgrader
 
     public static Material ConvertStandardToUrp(Material mat, Shader urpLit)
     {
+        if (mat == null || urpLit == null)
+        {
+            return mat;
+        }
+
         Material converted = Track(new Material(urpLit)
         {
             name = mat.name + "_URP",
@@ -142,9 +175,48 @@ public static class WorldMaterialUpgrader
                 converted.EnableKeyword("_NORMALMAP");
             }
         }
+        if (mat.HasProperty("_MetallicGlossMap"))
+        {
+            Texture mg = mat.GetTexture("_MetallicGlossMap");
+            if (mg != null)
+            {
+                converted.SetTexture("_MetallicGlossMap", mg);
+                converted.EnableKeyword("_METALLICSPECGLOSSMAP");
+            }
+        }
+        if (mat.HasProperty("_OcclusionMap"))
+        {
+            Texture occ = mat.GetTexture("_OcclusionMap");
+            if (occ != null)
+            {
+                converted.SetTexture("_OcclusionMap", occ);
+                converted.EnableKeyword("_OCCLUSIONMAP");
+            }
+        }
+        if (mat.HasProperty("_Metallic"))
+        {
+            converted.SetFloat("_Metallic", mat.GetFloat("_Metallic"));
+        }
+        if (mat.HasProperty("_Glossiness"))
+        {
+            converted.SetFloat("_Smoothness", mat.GetFloat("_Glossiness"));
+        }
         if (mat.HasProperty("_Color"))
         {
             converted.SetColor("_BaseColor", mat.GetColor("_Color"));
+        }
+        if (mat.HasProperty("_Cull"))
+        {
+            converted.SetFloat("_Cull", mat.GetFloat("_Cull"));
+        }
+        if (mat.IsKeywordEnabled("_EMISSION") && mat.HasProperty("_EmissionColor"))
+        {
+            converted.EnableKeyword("_EMISSION");
+            converted.SetColor("_EmissionColor", mat.GetColor("_EmissionColor"));
+            if (mat.HasProperty("_EmissionMap") && mat.GetTexture("_EmissionMap") != null)
+            {
+                converted.SetTexture("_EmissionMap", mat.GetTexture("_EmissionMap"));
+            }
         }
 
         float mode = mat.HasProperty("_Mode") ? mat.GetFloat("_Mode") : 0f;
@@ -164,10 +236,11 @@ public static class WorldMaterialUpgrader
             converted.SetOverrideTag("RenderType", "Transparent");
             converted.renderQueue = (int)RenderQueue.Transparent;
         }
-        else if (isCutout && mat.HasProperty("_Cutoff"))
+        else if (isCutout)
         {
+            float cutoff = mat.HasProperty("_Cutoff") ? mat.GetFloat("_Cutoff") : 0.45f;
             converted.SetFloat("_AlphaClip", 1f);
-            converted.SetFloat("_Cutoff", mat.GetFloat("_Cutoff"));
+            converted.SetFloat("_Cutoff", cutoff);
             converted.EnableKeyword("_ALPHATEST_ON");
             converted.SetOverrideTag("RenderType", "TransparentCutout");
             converted.renderQueue = (int)RenderQueue.AlphaTest;

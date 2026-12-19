@@ -83,7 +83,6 @@ public class PlayerHUD : MonoBehaviour
     private Sprite pauseExitSprite;
     private Sprite pauseAimSprite;
     private Sprite pauseVolSprite;
-    private Texture2D pauseVignetteTexture;
 
     private Health boundHealth;
     private PlayerInventory boundInventory;
@@ -144,14 +143,13 @@ public class PlayerHUD : MonoBehaviour
         HudSpriteFactory.DestroySprite(pauseExitSprite);
         HudSpriteFactory.DestroySprite(pauseAimSprite);
         HudSpriteFactory.DestroySprite(pauseVolSprite);
-        if (pauseVignetteTexture != null) { Destroy(pauseVignetteTexture); pauseVignetteTexture = null; }
         if (minimapTexture != null) { Destroy(minimapTexture); minimapTexture = null; }
         if (createdEventSystem != null) { Destroy(createdEventSystem); createdEventSystem = null; }
     }
 
     private void Update()
     {
-        if (!gameOver && GameInput.PausePressed)
+        if (!gameOver && !GameLoader.IsManagedLoading && GameInput.PausePressed)
         {
             SetPaused(!isPaused);
         }
@@ -206,13 +204,16 @@ public class PlayerHUD : MonoBehaviour
             }
         }
 
-        UpdateLocationMinimap();
-
-        statusRefreshTimer -= dt;
-        if (statusRefreshTimer <= 0f)
+        if (!isPaused && !gameOver)
         {
-            statusRefreshTimer = 0.1f;
-            RefreshDynamicStatus();
+            UpdateLocationMinimap();
+
+            statusRefreshTimer -= dt;
+            if (statusRefreshTimer <= 0f)
+            {
+                statusRefreshTimer = 0.1f;
+                RefreshDynamicStatus();
+            }
         }
     }
 
@@ -448,10 +449,29 @@ public class PlayerHUD : MonoBehaviour
             MotorcycleInteractable.ActiveInstance.ForceDismountOnDeath();
         }
 
+        // Disable all weapons and interaction immediately.
+        if (boundWeapons != null)
+        {
+            boundWeapons.DisableAllWeapons();
+        }
+        if (boundInventory != null)
+        {
+            boundInventory.enabled = false;
+        }
         if (boundHealth != null)
         {
-            PlayerControls.SetOnFootEnabled(boundHealth.gameObject, false);
             PlayerControls.SetInteractionEnabled(boundHealth.gameObject, false);
+        }
+
+        // Play the character's death/sleep collapse animation before showing Game Over.
+        if (boundController != null)
+        {
+            boundController.enabled = true;
+            boundController.TriggerDeathSleep();
+        }
+        else if (boundHealth != null)
+        {
+            PlayerControls.SetOnFootEnabled(boundHealth.gameObject, false);
         }
 
         if (cachedCamController == null && Camera.main != null)
@@ -461,6 +481,13 @@ public class PlayerHUD : MonoBehaviour
         if (cachedCamController != null) cachedCamController.BlockInput = true;
         ThirdPersonCamera.SetCursorLocked(false);
         EnsureEventSystem();
+
+        StartCoroutine(ShowGameOverAfterDeathRoutine(1.1f));
+    }
+
+    private System.Collections.IEnumerator ShowGameOverAfterDeathRoutine(float delaySeconds)
+    {
+        yield return new WaitForSecondsRealtime(delaySeconds);
 
         if (gameOverSubText != null)
         {
@@ -477,12 +504,23 @@ public class PlayerHUD : MonoBehaviour
             existing = FindFirstObjectByType<EventSystem>(FindObjectsInactive.Include);
         }
 
-        if (existing != null)
+        if (existing != null && existing.gameObject.name != "StartupMenuEventSystem")
         {
-            if (existing.currentInputModule == null && existing.GetComponent<InputSystemUIInputModule>() == null)
+            if (!existing.gameObject.activeInHierarchy)
+            {
+                existing.gameObject.SetActive(true);
+            }
+            if (existing.currentInputModule == null &&
+                existing.GetComponent<InputSystemUIInputModule>() == null &&
+                existing.GetComponent<StandaloneInputModule>() == null)
             {
                 existing.gameObject.AddComponent<InputSystemUIInputModule>();
             }
+            return;
+        }
+
+        if (existing != null && existing.gameObject.name == "StartupMenuEventSystem")
+        {
             return;
         }
 
@@ -1318,8 +1356,8 @@ public class PlayerHUD : MonoBehaviour
                 minimapTexture = baked;
                 if (minimapImage != null) minimapImage.texture = minimapTexture;
                 if (prev != null) Destroy(prev);
+                minimapBaked = true;
             }
-            minimapBaked = true;
         }
 
         if (boundPlayerTransform == null) return;

@@ -12,7 +12,7 @@ public class Health : MonoBehaviour
     [SerializeField] private bool respawnOnDeath;
     [SerializeField] private bool healInPlaceOnZero;
     [SerializeField] private float respawnDelay = 1.5f;
-    [SerializeField] private bool enableRegen = true;
+    [SerializeField] private bool enableRegen;
     [SerializeField] private float regenDelay = 4f;
     [SerializeField] private float regenRate = 15f;
 
@@ -77,6 +77,7 @@ public class Health : MonoBehaviour
         lastReportedRegenHealth = currentHealth;
         hitFlashTimer = 0f;
         lastDamageTime = -100f;
+        LastHitDirection = Vector3.forward;
         LastHitWasHeadshot = false;
         ApplyHitTint(false);
         HealthChanged?.Invoke(currentHealth, maxHealth);
@@ -126,10 +127,11 @@ public class Health : MonoBehaviour
         hitFlashTimer = 0.12f;
         ApplyHitTint(true);
 
+        bool willDie = currentHealth <= 0f;
         Damaged?.Invoke(amount, LastHitDirection, isHeadshot);
         HealthChanged?.Invoke(currentHealth, maxHealth);
 
-        if (currentHealth <= 0f)
+        if (willDie && currentHealth <= 0f)
         {
             Died?.Invoke();
             if (healInPlaceOnZero)

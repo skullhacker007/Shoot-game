@@ -64,7 +64,8 @@ namespace Conquerror.Interaction
             if (!CanInteract(interactor)) return;
 
             LastInteractor = interactor;
-            used = true;
+            HandleInteract(interactor);
+            if (oneShot) used = true;
             nextAllowedTime = Time.time + cooldown;
 
             if (!string.IsNullOrEmpty(requiredKeyId) && !keyAccepted)
@@ -73,7 +74,6 @@ namespace Conquerror.Interaction
                 keyAccepted = true;
             }
 
-            HandleInteract(interactor);
             onInteract.Invoke();
             Interacted?.Invoke(interactor);
         }

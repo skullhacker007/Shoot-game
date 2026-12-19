@@ -17,7 +17,7 @@ public static class SceneABaker
     };
     private static readonly string[] ExcludedTokens =
     {
-        "Window", "Glass", "Door", "Water", "Trigger", "Blocker", "_LOD1", "_LOD2", "_LOD3", "_LOD4"
+        "Window", "Glass", "Door", "Water", "Trigger", "Blocker", "Board", "Plank", "Debris", "Crate", "Stick", "Log", "_LOD1", "_LOD2", "_LOD3", "_LOD4"
     };
 
     [MenuItem("Tools/Bake Scene_A Optimization")]
@@ -27,6 +27,14 @@ public static class SceneABaker
         {
             return;
         }
+
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+        {
+            return;
+        }
+
+        Scene previousScene = SceneManager.GetActiveScene();
+        string previousPath = previousScene.IsValid() ? previousScene.path : string.Empty;
 
         Scene scene = EditorSceneManager.OpenScene(GameConstants.FloodedGroundsScenePath, OpenSceneMode.Single);
         if (!scene.IsValid())
@@ -83,8 +91,15 @@ public static class SceneABaker
         }
 
         EditorSceneManager.MarkSceneDirty(scene);
-        EditorSceneManager.SaveScene(scene);
+        if (!EditorSceneManager.SaveScene(scene))
+        {
+            Debug.LogError("SceneABaker: failed to save " + GameConstants.FloodedGroundsScenePath);
+        }
         Debug.Log($"SceneABaker: Done. Renderers={renderersUpdated}, Lights={lightsAdjusted}, BoxCollidersAdded={collidersAdded}.");
+        if (!string.IsNullOrEmpty(previousPath) && previousPath != GameConstants.FloodedGroundsScenePath)
+        {
+            EditorSceneManager.OpenScene(previousPath, OpenSceneMode.Single);
+        }
     }
 
     private static bool ContainsAny(string source, string[] tokens)

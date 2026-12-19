@@ -10,11 +10,14 @@ using UnityEngine.Rendering;
 public class Bullet : MonoBehaviour
 {
     private const int InitialPoolSize = 32;
+    private const int MaxBulletPoolSize = 64;
+    private const int MaxSparkPoolSize = 32;
     private const float HeadshotMultiplier = 2.0f;
 
     private static readonly Stack<Bullet> BulletPool = new Stack<Bullet>(InitialPoolSize);
     private static readonly Stack<GameObject> SparkPool = new Stack<GameObject>(16);
-    private static readonly RaycastHit[] RayHitBuffer = new RaycastHit[32];
+    private static readonly RaycastHit[] RayHitBuffer = new RaycastHit[64];
+    private static Transform poolRoot;
 
     private static Material sharedBulletMaterial;
     private static Material sharedFlashMaterial;
@@ -28,8 +31,19 @@ public class Bullet : MonoBehaviour
     {
         BulletPool.Clear();
         SparkPool.Clear();
+        poolRoot = null;
         EnemyHit = null;
         ReleaseSharedMaterials();
+    }
+
+    private static Transform GetPoolRoot()
+    {
+        if (poolRoot == null)
+        {
+            GameObject root = new GameObject("BulletPoolRoot");
+            poolRoot = root.transform;
+        }
+        return poolRoot;
     }
 
     public static void ReleaseSharedMaterials()
@@ -45,10 +59,11 @@ public class Bullet : MonoBehaviour
         GetFlashMaterial();
         GetSparkMaterial();
 
-        List<Bullet> createdBullets = new List<Bullet>(bulletCount);
-        for (int i = BulletPool.Count; i < bulletCount; i++)
+        int missingBullets = bulletCount - BulletPool.Count;
+        List<Bullet> createdBullets = new List<Bullet>(Mathf.Max(0, missingBullets));
+        for (int i = 0; i < missingBullets; i++)
         {
-            Bullet b = GetFromPool();
+            Bullet b = CreateBulletInstance();
             b.gameObject.SetActive(false);
             createdBullets.Add(b);
         }
@@ -57,10 +72,11 @@ public class Bullet : MonoBehaviour
             BulletPool.Push(createdBullets[i]);
         }
 
-        List<GameObject> createdSparks = new List<GameObject>(sparkCount);
-        for (int i = SparkPool.Count; i < sparkCount; i++)
+        int missingSparks = sparkCount - SparkPool.Count;
+        List<GameObject> createdSparks = new List<GameObject>(Mathf.Max(0, missingSparks));
+        for (int i = 0; i < missingSparks; i++)
         {
-            GameObject s = GetSpark(GetFlashMaterial());
+            GameObject s = CreateSparkInstance(GetFlashMaterial());
             s.SetActive(false);
             createdSparks.Add(s);
         }
@@ -82,10 +98,11 @@ public class Bullet : MonoBehaviour
 
     public static void Spawn(Vector3 muzzlePosition, Vector3 direction, Transform shooter, float damage = 25f, float speed = 85f, float lifetime = 1.8f)
     {
+        Vector3 dir = direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.forward;
         Bullet bullet = GetFromPool();
         bullet.transform.position = muzzlePosition;
-        bullet.transform.rotation = Quaternion.LookRotation(direction) * Quaternion.Euler(90f, 0f, 0f);
-        bullet.velocity = direction.normalized * speed;
+        bullet.transform.rotation = Quaternion.LookRotation(dir) * Quaternion.Euler(90f, 0f, 0f);
+        bullet.velocity = dir * speed;
         bullet.remainingLife = lifetime;
         bullet.damage = damage;
         bullet.shooterRoot = shooter;
@@ -94,10 +111,11 @@ public class Bullet : MonoBehaviour
 
     public static void SpawnMuzzleFlash(Vector3 muzzlePosition, Vector3 direction)
     {
+        Vector3 dir = direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.forward;
         GameObject flash = GetSpark(sharedFlashMaterial != null ? sharedFlashMaterial : GetFlashMaterial());
         flash.name = "MuzzleFlash";
-        flash.transform.position = muzzlePosition + direction * 0.02f;
-        flash.transform.rotation = Quaternion.LookRotation(direction);
+        flash.transform.position = muzzlePosition + dir * 0.02f;
+        flash.transform.rotation = Quaternion.LookRotation(dir);
         flash.transform.localScale = new Vector3(0.042f, 0.042f, 0.07f);
         flash.SetActive(true);
 
@@ -116,8 +134,15 @@ public class Bullet : MonoBehaviour
             }
         }
 
+        return CreateBulletInstance();
+    }
+
+    private static Bullet CreateBulletInstance()
+    {
+
         GameObject bulletObj = GameObject.CreatePrimitive(PrimitiveType.Capsule);
         bulletObj.name = "Bullet";
+        bulletObj.transform.SetParent(GetPoolRoot(), false);
         bulletObj.transform.localScale = new Vector3(0.012f, 0.026f, 0.012f);
 
         Collider col = bulletObj.GetComponent<Collider>();
@@ -139,6 +164,11 @@ public class Bullet : MonoBehaviour
 
     private void ReturnToPool()
     {
+        if (BulletPool.Count >= MaxBulletPoolSize)
+        {
+            Destroy(gameObject);
+            return;
+        }
         gameObject.SetActive(false);
         BulletPool.Push(this);
     }
@@ -229,6 +259,16 @@ public class Bullet : MonoBehaviour
             return false;
         }
 
+        Animator anim = hit.collider.GetComponentInParent<Animator>();
+        if (anim != null && anim.isHuman)
+        {
+            Transform headBone = anim.GetBoneTransform(HumanBodyBones.Head);
+            if (headBone != null)
+            {
+                return hit.point.y >= headBone.position.y - 0.14f;
+            }
+        }
+
         Bounds b = hit.collider.bounds;
         if (b.size.y < 1.0f)
         {
@@ -261,29 +301,39 @@ public class Bullet : MonoBehaviour
 
         if (spark == null)
         {
-            spark = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            Collider col = spark.GetComponent<Collider>();
-            if (col != null)
-            {
-                Destroy(col);
-            }
-
-            Renderer renderer = spark.GetComponent<Renderer>();
-            if (renderer != null)
-            {
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-            }
-
-            spark.AddComponent<PooledSpark>();
+            spark = CreateSparkInstance(mat);
         }
-
-        Renderer r = spark.GetComponent<Renderer>();
-        if (r != null)
+        else
         {
-            r.sharedMaterial = mat;
+            Renderer r = spark.GetComponent<Renderer>();
+            if (r != null)
+            {
+                r.sharedMaterial = mat;
+            }
         }
 
+        return spark;
+    }
+
+    private static GameObject CreateSparkInstance(Material mat)
+    {
+        GameObject spark = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        spark.transform.SetParent(GetPoolRoot(), false);
+        Collider col = spark.GetComponent<Collider>();
+        if (col != null)
+        {
+            Destroy(col);
+        }
+
+        Renderer renderer = spark.GetComponent<Renderer>();
+        if (renderer != null)
+        {
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.sharedMaterial = mat;
+        }
+
+        spark.AddComponent<PooledSpark>();
         return spark;
     }
 
@@ -301,6 +351,11 @@ public class Bullet : MonoBehaviour
             timer -= Time.deltaTime;
             if (timer <= 0f)
             {
+                if (SparkPool.Count >= MaxSparkPoolSize)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
                 gameObject.SetActive(false);
                 SparkPool.Push(gameObject);
             }

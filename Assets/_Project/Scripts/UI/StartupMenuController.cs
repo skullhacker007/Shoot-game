@@ -213,13 +213,18 @@ public class StartupMenuController : MonoBehaviour
         float startAlpha = rootGroup.alpha;
         while (elapsed < duration)
         {
+            if (rootGroup == null || canvasObject == null)
+            {
+                Cleanup();
+                yield break;
+            }
             elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, duration));
             rootGroup.alpha = Mathf.Lerp(startAlpha, 0f, t * t * (3f - 2f * t));
             yield return null;
         }
 
-        rootGroup.alpha = 0f;
+        if (rootGroup != null) rootGroup.alpha = 0f;
         Cleanup();
     }
 
@@ -259,6 +264,11 @@ public class StartupMenuController : MonoBehaviour
         {
             Destroy(hoverTickClip);
             hoverTickClip = null;
+        }
+        if (uiAudioSource != null)
+        {
+            Destroy(uiAudioSource);
+            uiAudioSource = null;
         }
         if (confirmClickClip != null)
         {
@@ -679,7 +689,13 @@ public class StartupMenuController : MonoBehaviour
 
         if (existing != null)
         {
-            if (existing.currentInputModule == null && existing.GetComponent<InputSystemUIInputModule>() == null)
+            if (!existing.gameObject.activeInHierarchy)
+            {
+                existing.gameObject.SetActive(true);
+            }
+            if (existing.currentInputModule == null &&
+                existing.GetComponent<InputSystemUIInputModule>() == null &&
+                existing.GetComponent<UnityEngine.EventSystems.StandaloneInputModule>() == null)
             {
                 existing.gameObject.AddComponent<InputSystemUIInputModule>();
             }
@@ -696,6 +712,7 @@ public class StartupMenuController : MonoBehaviour
         uiAudioSource.playOnAwake = false;
         uiAudioSource.spatialBlend = 0f;
         uiAudioSource.volume = 0.25f;
+        uiAudioSource.ignoreListenerPause = true;
 
         hoverTickClip = SynthesizeUiTone("MenuHoverTick", 0.025f, 760f, 440f, 0.28f);
         confirmClickClip = SynthesizeUiTone("MenuConfirmClick", 0.065f, 340f, 110f, 0.52f);
@@ -823,7 +840,7 @@ public class StartupMenuController : MonoBehaviour
             new Vector2(58f, -6f),
             new Vector2(580f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        eyebrow.text = "MULTIPLAYER SURVIVAL GAME";
+        eyebrow.text = "SINGLE-PLAYER SURVIVAL GAME";
         eyebrow.characterSpacing = 6f;
         eyebrow.color = StartupMenuTheme.AccentAmber;
 
@@ -1650,7 +1667,7 @@ public class StartupMenuController : MonoBehaviour
         RectTransform pipRect = pipObj.GetComponent<RectTransform>();
         pipRect.anchorMin = new Vector2(1f, 0.5f);
         pipRect.anchorMax = new Vector2(1f, 0.5f);
-        pipRect.pivot = new Vector2(0.5f, 0.5f);
+        pipRect.pivot = new Vector2(1f, 0.5f);
         pipRect.anchoredPosition = Vector2.zero;
         pipRect.sizeDelta = new Vector2(6f, 18f);
         UnityEngine.UI.Image pipImg = pipObj.GetComponent<UnityEngine.UI.Image>();

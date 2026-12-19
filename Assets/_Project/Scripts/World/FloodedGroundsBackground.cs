@@ -28,7 +28,7 @@ public class FloodedGroundsBackground : MonoBehaviour
     private static readonly List<Vector3> GroundLevelBuildingSpots = new List<Vector3>();
     private static readonly List<Vector3> OpenGroundSpots = new List<Vector3>();
     private static readonly List<Material> WarmupMaterials = new List<Material>();
-    private static readonly RaycastHit[] ProbeBuffer = new RaycastHit[32];
+    private static readonly RaycastHit[] ProbeBuffer = new RaycastHit[64];
 
     private static readonly string[] BuildingTokens =
     {
@@ -36,7 +36,7 @@ public class FloodedGroundsBackground : MonoBehaviour
     };
     private static readonly string[] ExcludedBuildingTokens =
     {
-        "Window", "Glass", "Door", "Water", "Trigger", "Blocker"
+        "Window", "Glass", "Door", "Water", "Trigger", "Blocker", "Board", "Plank", "Debris", "Crate", "Stick", "Log"
     };
     private static readonly string[] WalkableSurfaceTokens =
     {
@@ -63,7 +63,11 @@ public class FloodedGroundsBackground : MonoBehaviour
 
     private void OnDestroy()
     {
-        WorldMaterialUpgrader.ReleaseCreatedMaterials();
+        Scene sceneA = SceneManager.GetSceneByName(SceneName);
+        if (!sceneA.IsValid() || !sceneA.isLoaded)
+        {
+            WorldMaterialUpgrader.ReleaseCreatedMaterials();
+        }
     }
 
     public static IReadOnlyList<Material> GetWarmupMaterials() => WarmupMaterials;
@@ -127,6 +131,15 @@ public class FloodedGroundsBackground : MonoBehaviour
             }
 
             existing = SceneManager.GetSceneByName(SceneName);
+        }
+        else if (!existing.isLoaded)
+        {
+            float waitStart = Time.realtimeSinceStartup;
+            while (existing.IsValid() && !existing.isLoaded && Time.realtimeSinceStartup - waitStart < 30f)
+            {
+                yield return null;
+                existing = SceneManager.GetSceneByName(SceneName);
+            }
         }
 
         if (!existing.IsValid() || !existing.isLoaded)
@@ -246,6 +259,15 @@ public class FloodedGroundsBackground : MonoBehaviour
         {
             GameObject root = roots[i];
 
+            foreach (WindZone windZone in root.GetComponentsInChildren<WindZone>(true))
+            {
+                windZone.windMain = 0f;
+                windZone.windTurbulence = 0f;
+                windZone.windPulseMagnitude = 0f;
+                windZone.windPulseFrequency = 0f;
+                windZone.gameObject.SetActive(false);
+            }
+
             foreach (Terrain terrain in root.GetComponentsInChildren<Terrain>(true))
             {
                 terrain.shadowCastingMode = ShadowCastingMode.Off;
@@ -256,6 +278,12 @@ public class FloodedGroundsBackground : MonoBehaviour
                 terrain.treeMaximumFullLODCount = 300;
                 terrain.heightmapPixelError = 12f;
                 terrain.basemapDistance = 120f;
+                if (terrain.terrainData != null)
+                {
+                    terrain.terrainData.wavingGrassStrength = 0f;
+                    terrain.terrainData.wavingGrassSpeed = 0f;
+                    terrain.terrainData.wavingGrassAmount = 0f;
+                }
 
                 if (urpTerrain != null && (terrain.materialTemplate == null || terrain.materialTemplate.shader != urpTerrain))
                 {
@@ -281,7 +309,10 @@ public class FloodedGroundsBackground : MonoBehaviour
                 if (WorldMaterialUpgrader.IsWaterObject(renderer))
                 {
                     RegisterWaterSurface(renderer);
-                    sharedWaterMat ??= WorldMaterialUpgrader.BuildRealisticWaterMaterial(renderer.sharedMaterial, realisticWaterShader);
+                    if (sharedWaterMat == null && realisticWaterShader != null)
+                    {
+                        sharedWaterMat = WorldMaterialUpgrader.BuildRealisticWaterMaterial(renderer.sharedMaterial, realisticWaterShader);
+                    }
                     if (sharedWaterMat != null)
                     {
                         Material[] waterMats = renderer.sharedMaterials;
@@ -404,7 +435,11 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
 
         Vector3 lossy = renderer.transform.lossyScale;
-        bool hasNegativeScale = lossy.x <= 0f || lossy.y <= 0f || lossy.z <= 0f;
+        if (Mathf.Approximately(lossy.x, 0f) || Mathf.Approximately(lossy.y, 0f) || Mathf.Approximately(lossy.z, 0f))
+        {
+            return;
+        }
+        bool hasNegativeScale = lossy.x < 0f || lossy.y < 0f || lossy.z < 0f;
         bool isCombinedMesh = sharedMesh.name.IndexOf("Combined", System.StringComparison.OrdinalIgnoreCase) >= 0;
 
         if (!hasNegativeScale && !isCombinedMesh)
@@ -420,6 +455,11 @@ public class FloodedGroundsBackground : MonoBehaviour
 
     private static void RegisterWaterSurface(Renderer renderer)
     {
+        if (renderer.bounds.size.y > Mathf.Max(renderer.bounds.size.x, renderer.bounds.size.z) * 0.5f && renderer.bounds.size.y > 2f)
+        {
+            return;
+        }
+
         float surfaceY = ReadWaterHeightComponent(renderer.gameObject, renderer.bounds.max.y);
         float area = renderer.bounds.size.x * renderer.bounds.size.z;
 
@@ -707,6 +747,11 @@ public class FloodedGroundsBackground : MonoBehaviour
 
     private static void PlaceMotorcycleOnOpenGround(Vector3 fallbackOrigin)
     {
+        if (MotorcycleInteractable.ActiveInstance != null)
+        {
+            return;
+        }
+
         const float minDistance = 60f;
         float minSq = minDistance * minDistance;
 
@@ -958,12 +1003,14 @@ public class FloodedGroundsBackground : MonoBehaviour
             GameLayers.EnvironmentMask,
             QueryTriggerInteraction.Ignore);
 
+        float maxValidY = pos.y + 0.35f;
         float bestY = SampleTerrainHeightOnly(pos);
         for (int i = 0; i < hits; i++)
         {
-            if (ProbeBuffer[i].collider != null && ProbeBuffer[i].point.y > bestY)
+            RaycastHit hit = ProbeBuffer[i];
+            if (hit.collider != null && hit.normal.y >= 0.5f && hit.point.y <= maxValidY && hit.point.y > bestY)
             {
-                bestY = ProbeBuffer[i].point.y;
+                bestY = hit.point.y;
             }
         }
 

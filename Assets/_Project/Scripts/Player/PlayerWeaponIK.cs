@@ -113,7 +113,7 @@ public sealed class PlayerWeaponIK
         Transform back = GetBackHolsterBone();
         weaponObj.transform.SetParent(back, false);
 
-        Quaternion spineInChar = (back != owner && back.name == "spine_02")
+        Quaternion spineInChar = (back != owner && (back.name == "spine_02" || (animator != null && back == animator.GetBoneTransform(HumanBodyBones.Chest))))
             ? Quaternion.LookRotation(Vector3.right, Vector3.back)
             : Quaternion.identity;
 
@@ -165,7 +165,7 @@ public sealed class PlayerWeaponIK
 
         float shoulderDrop = humanController != null ? humanController.ShoulderOffsetY : 0f;
         float proneForwardZ = (humanController != null && humanController.IsProne) ? 0.16f : 0f;
-        float pitch = (runCarryBlend > 0.5f) ? 0f : currentAimPitch;
+        float pitch = Mathf.Lerp(currentAimPitch, 0f, runCarryBlend);
 
         Vector3 pivotShoulder = new Vector3(0.12f, 1.38f + shoulderDrop - reloadDrop * 0.12f, proneForwardZ);
         Vector3 rawPalmOffset = (spec.RightPalmLocalPos - new Vector3(0.12f, 1.38f, 0f))
@@ -283,8 +283,9 @@ public sealed class PlayerWeaponIK
             out _, out Vector3 aimDir3D, out Quaternion gunRot);
 
         Vector3 rightPalmWorld = GetRightPalmWorldPos(anchor);
-        Vector3 targetPos = rightPalmWorld - gunRot * (spec.RightGripLocalPos * spec.DisplayScale);
-        weaponTransform.rotation = Quaternion.Slerp(weaponTransform.rotation, gunRot, stanceWeight);
+        Quaternion blendedRot = Quaternion.Slerp(weaponTransform.rotation, gunRot, stanceWeight);
+        Vector3 targetPos = rightPalmWorld - blendedRot * (spec.RightGripLocalPos * spec.DisplayScale);
+        weaponTransform.rotation = blendedRot;
         weaponTransform.position = targetPos;
 
         if (spec.TwoHanded && stanceWeight > 0.01f)
@@ -357,8 +358,9 @@ public sealed class PlayerWeaponIK
         Quaternion swordFrameRot = ComputeMeleeFrameRotation(spec, isSwinging, isHeavyAttack, swingElapsed, swingDuration);
         Quaternion weaponRot = swordFrameRot * MeleeMeshEdgeAlign;
         Vector3 rightPalmWorld = GetRightPalmWorldPos(anchor);
-        Vector3 targetPos = rightPalmWorld - weaponRot * spec.RightGripLocalPos;
-        weaponTransform.rotation = Quaternion.Slerp(weaponTransform.rotation, weaponRot, stanceWeight);
+        Quaternion blendedRot = Quaternion.Slerp(weaponTransform.rotation, weaponRot, stanceWeight);
+        Vector3 targetPos = rightPalmWorld - blendedRot * spec.RightGripLocalPos;
+        weaponTransform.rotation = blendedRot;
         weaponTransform.position = targetPos;
 
         if (spec.TwoHanded && stanceWeight > 0.01f)
@@ -550,15 +552,18 @@ public sealed class PlayerWeaponIK
             return isRightHand ? new Vector3(0.072f, -0.034f, 0.006f) : new Vector3(-0.072f, 0.034f, -0.006f);
         }
 
-        Vector3 fingerLocal = middleProx.localPosition.normalized;
-        Vector3 across = (indexProx != null && littleProx != null)
-            ? (indexProx.localPosition - littleProx.localPosition).normalized
+        Vector3 fingerLocal = middleProx.localPosition.sqrMagnitude > 0.00001f ? middleProx.localPosition.normalized : Vector3.right;
+        Vector3 acrossRaw = (indexProx != null && littleProx != null)
+            ? (indexProx.localPosition - littleProx.localPosition)
             : (isRightHand ? Vector3.forward : -Vector3.forward);
-        across = (across - fingerLocal * Vector3.Dot(across, fingerLocal)).normalized;
+        Vector3 across = acrossRaw.sqrMagnitude > 0.00001f ? acrossRaw.normalized : (isRightHand ? Vector3.forward : -Vector3.forward);
+        Vector3 ortho = across - fingerLocal * Vector3.Dot(across, fingerLocal);
+        across = ortho.sqrMagnitude > 0.00001f ? ortho.normalized : (isRightHand ? Vector3.forward : -Vector3.forward);
 
-        Vector3 palmLocal = isRightHand
-            ? Vector3.Cross(fingerLocal, across).normalized
-            : Vector3.Cross(across, fingerLocal).normalized;
+        Vector3 palmRaw = isRightHand
+            ? Vector3.Cross(fingerLocal, across)
+            : Vector3.Cross(across, fingerLocal);
+        Vector3 palmLocal = palmRaw.sqrMagnitude > 0.00001f ? palmRaw.normalized : Vector3.down;
 
         return fingerLocal * 0.072f + palmLocal * 0.034f + across * 0.006f;
     }
@@ -571,12 +576,15 @@ public sealed class PlayerWeaponIK
             return Quaternion.LookRotation(Vector3.left, Vector3.down);
         }
 
-        Vector3 fingerLocal = middleProx.localPosition.normalized;
-        Vector3 across = (indexProx != null && littleProx != null)
-            ? (indexProx.localPosition - littleProx.localPosition).normalized
+        Vector3 fingerLocal = middleProx.localPosition.sqrMagnitude > 0.00001f ? middleProx.localPosition.normalized : Vector3.left;
+        Vector3 acrossRaw = (indexProx != null && littleProx != null)
+            ? (indexProx.localPosition - littleProx.localPosition)
             : -Vector3.forward;
-        across = (across - fingerLocal * Vector3.Dot(across, fingerLocal)).normalized;
-        Vector3 backOfHandLocal = -Vector3.Cross(across, fingerLocal).normalized;
+        Vector3 across = acrossRaw.sqrMagnitude > 0.00001f ? acrossRaw.normalized : -Vector3.forward;
+        Vector3 ortho = across - fingerLocal * Vector3.Dot(across, fingerLocal);
+        across = ortho.sqrMagnitude > 0.00001f ? ortho.normalized : -Vector3.forward;
+        Vector3 backRaw = -Vector3.Cross(across, fingerLocal);
+        Vector3 backOfHandLocal = backRaw.sqrMagnitude > 0.00001f ? backRaw.normalized : Vector3.down;
 
         return Quaternion.LookRotation(fingerLocal, backOfHandLocal);
     }

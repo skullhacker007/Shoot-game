@@ -13,6 +13,12 @@ public abstract class WorldPickup : Interactable
 
     private static Camera cachedCam;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        cachedCam = null;
+    }
+
     private float hoverBaseY;
     private float bobPhase;
     private bool hasHoverBase;

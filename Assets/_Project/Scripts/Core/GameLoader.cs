@@ -43,6 +43,8 @@ public class GameLoader : MonoBehaviour
         IsManagedLoading = false;
         IsLoadingComplete = false;
         IsGameplayStarted = false;
+        AudioListener.pause = false;
+        loadRetryCount = 0;
     }
 
     /// <summary>Resets static loading flags before reloading the gameplay scene.</summary>
@@ -55,6 +57,7 @@ public class GameLoader : MonoBehaviour
         }
 
         Time.timeScale = 1f;
+        AudioListener.pause = false;
         IsManagedLoading = false;
         IsLoadingComplete = false;
         IsGameplayStarted = false;
@@ -154,6 +157,11 @@ public class GameLoader : MonoBehaviour
                 ? LoadSceneMode.Additive
                 : LoadSceneMode.Single;
 
+            if (sampleLoadMode == LoadSceneMode.Additive)
+            {
+                DisableOtherSceneCamerasAndListeners(default);
+            }
+
             AsyncOperation sampleLoad = SceneManager.LoadSceneAsync(SampleScenePath, sampleLoadMode);
             if (sampleLoad == null)
             {
@@ -217,7 +225,7 @@ public class GameLoader : MonoBehaviour
             Scene loadedScene = SceneManager.GetSceneAt(i);
             if (!loadedScene.IsValid() || !loadedScene.isLoaded ||
                 loadedScene.name == SampleSceneName ||
-                loadedScene.name == "Scene_A" ||
+                loadedScene.name == GameConstants.FloodedGroundsSceneName ||
                 SceneManager.sceneCount <= 1)
             {
                 continue;
@@ -267,10 +275,9 @@ public class GameLoader : MonoBehaviour
 
             if (failed)
             {
-                while (true)
-                {
-                    yield return null;
-                }
+                yield return new WaitForSecondsRealtime(1.0f);
+                RestartLoad();
+                yield break;
             }
 
             if (!hasNext)
@@ -307,6 +314,12 @@ public class GameLoader : MonoBehaviour
         if (loadRetryCount >= MaxLoadRetries)
         {
             Debug.LogError("GameLoader: loading failed after the maximum number of automatic restarts. Please restart the game.");
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            if (menuController != null)
+            {
+                menuController.SetLoadingProgress(0f, "LOADING FAILED", "Unable to finish loading. Please restart the game.");
+            }
             return;
         }
 
@@ -448,6 +461,14 @@ public class GameLoader : MonoBehaviour
         foreach (Collider col in clone.GetComponentsInChildren<Collider>(true))
         {
             col.enabled = false;
+        }
+        foreach (Animator anim in clone.GetComponentsInChildren<Animator>(true))
+        {
+            anim.enabled = false;
+        }
+        foreach (AudioSource audio in clone.GetComponentsInChildren<AudioSource>(true))
+        {
+            audio.enabled = false;
         }
         foreach (Renderer r in clone.GetComponentsInChildren<Renderer>(true))
         {

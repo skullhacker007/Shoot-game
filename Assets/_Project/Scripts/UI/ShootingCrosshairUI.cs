@@ -30,6 +30,14 @@ public class ShootingCrosshairUI : MonoBehaviour
     private float nextTargetCheckTime;
     private bool aimingAtEnemy;
 
+    public static ShootingCrosshairUI ActiveInstance { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        ActiveInstance = null;
+    }
+
     public void TriggerPulse()
     {
         pulseTimer = 0.07f;
@@ -63,11 +71,18 @@ public class ShootingCrosshairUI : MonoBehaviour
 
     private void OnEnable()
     {
+        ActiveInstance = this;
         Bullet.EnemyHit += TriggerHitmarker;
+        if (playerWeapons != null)
+        {
+            playerWeapons.MeleeEnemyHit -= TriggerHitmarker;
+            playerWeapons.MeleeEnemyHit += TriggerHitmarker;
+        }
     }
 
     private void OnDisable()
     {
+        if (ActiveInstance == this) ActiveInstance = null;
         Bullet.EnemyHit -= TriggerHitmarker;
         if (playerWeapons != null)
         {
@@ -81,17 +96,21 @@ public class ShootingCrosshairUI : MonoBehaviour
         if (dotTexture != null) { Destroy(dotTexture); dotTexture = null; }
     }
 
+    private float nextPlayerSearchTime;
+
     private void Update()
     {
         if (dotImage == null) return;
 
-        if (playerWeapons == null)
+        if (playerWeapons == null && Time.unscaledTime >= nextPlayerSearchTime)
         {
+            nextPlayerSearchTime = Time.unscaledTime + 0.5f;
             playerWeapons = FindFirstObjectByType<PlayerWeapons>();
             if (playerWeapons != null)
             {
                 playerHealth = playerWeapons.GetComponent<Health>();
                 playerController = playerWeapons.GetComponent<HumanController>();
+                playerWeapons.MeleeEnemyHit -= TriggerHitmarker;
                 playerWeapons.MeleeEnemyHit += TriggerHitmarker;
             }
         }
@@ -101,6 +120,7 @@ public class ShootingCrosshairUI : MonoBehaviour
                           (playerHealth == null || !playerHealth.IsDead) &&
                           (playerController == null || !playerController.IsSwimming) &&
                           (MotorcycleInteractable.ActiveInstance == null || !MotorcycleInteractable.ActiveInstance.IsOccupied) &&
+                          Cursor.lockState == CursorLockMode.Locked &&
                           Time.timeScale > 0f;
 
         if (canRaycast)
@@ -120,7 +140,7 @@ public class ShootingCrosshairUI : MonoBehaviour
 
         if (pulseTimer > 0f)
         {
-            pulseTimer -= Time.deltaTime;
+            pulseTimer -= Time.unscaledDeltaTime;
             float scale = 1f + Mathf.Clamp01(pulseTimer / 0.07f) * 0.45f;
             dotRect.localScale = Vector3.one * scale;
         }
@@ -240,7 +260,7 @@ public class ShootingCrosshairUI : MonoBehaviour
             }
         }
 
-        dotTexture.Apply();
+        dotTexture.Apply(false, true);
         dotSprite = Sprite.Create(dotTexture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
         return dotSprite;
     }
