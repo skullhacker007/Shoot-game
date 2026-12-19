@@ -1,10 +1,8 @@
-using System;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 /// <summary>
-/// Tracks the player's Syringe with Water count. Pressing F uses one syringe,
-/// healing 10% of max health and reducing the count by one.
+/// Tracks the player's Syringe with Water count. Uses GameInput.HealPressed (F / D-pad Up)
+/// to heal 10% of max health.
 /// </summary>
 [RequireComponent(typeof(Health))]
 public class PlayerInventory : MonoBehaviour
@@ -16,9 +14,7 @@ public class PlayerInventory : MonoBehaviour
     private Health health;
 
     public int SyringeCount => syringeCount;
-
-    /// <summary>Raised with the new syringe count whenever it changes.</summary>
-    public event Action<int> SyringesChanged;
+    public event System.Action<int> SyringesChanged;
 
     private void Awake()
     {
@@ -27,26 +23,19 @@ public class PlayerInventory : MonoBehaviour
 
     private void Update()
     {
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard != null && keyboard.fKey.wasPressedThisFrame)
+        if (GameInput.HealPressed)
         {
             UseSyringe();
         }
     }
 
-    /// <summary>Adds syringes to the inventory.</summary>
     public void AddSyringes(int amount)
     {
-        if (amount <= 0)
-        {
-            return;
-        }
-
+        if (amount <= 0) return;
         syringeCount += amount;
         SyringesChanged?.Invoke(syringeCount);
     }
 
-    /// <summary>Uses one syringe if available and the player is hurt. Returns true when used.</summary>
     public bool UseSyringe()
     {
         if (syringeCount <= 0 || health == null || health.IsDead || health.CurrentHealth >= health.MaxHealth)

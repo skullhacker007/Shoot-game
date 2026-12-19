@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4928cb7f5fe6d854d84aeb8b599da684, type: 3}
+  m_Name: Weapon_Bennelli_M4
+  m_EditorClassIdentifier: Shoot.Runtime::WeaponConfigSO
+  weaponName: Bennelli_M4
+  isFirearm: 1
+  twoHanded: 1
+  isPistolGrip: 0
+  automatic: 0
+  fireInterval: 0.6
+  damage: 18
+  heavyDamage: 60
+  meleeRange: 2.2
+  pellets: 5
+  spreadDegrees: 3.2
+  magazineSize: 8
+  reloadTime: 2.1
+  defaultStartingReserve: 60
+  displayScale: 1.08
+  rightPalmLocalPos: {x: 0.12, y: 1.35, z: 0.2}
+  rightGripLocalPos: {x: 0, y: -0.068, z: 0.175}
+  leftGripLocalPos: {x: 0, y: -0.025, z: -0.025}
+  muzzleLocalPos: {x: 0, y: 0.022, z: -0.478}

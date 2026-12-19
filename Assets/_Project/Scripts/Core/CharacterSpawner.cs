@@ -12,12 +12,13 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public static class CharacterSpawner
 {
-    private const string CharacterResourcePath = "Characters/Adventure_Male";
-    private const string FallbackCharacterResourcePath = "Characters/Human_BasicMotionsDummy_M";
-    private const string DefaultWeapon = "AK74";
+    private const string CharacterResourcePath = GameConstants.PlayerPrefabResourcePath;
+    private const string FallbackCharacterResourcePath = GameConstants.FallbackPlayerPrefabResourcePath;
+    private const string DefaultWeapon = GameConstants.DefaultWeaponName;
 
     private static GameObject spawnedCharacter;
     private static GameObject preloadedCharacterPrefab;
+    private static Material runtimeUniformMaterial;
     private static bool sceneLoadedSubscribed;
 
     /// <summary>The spawned character, or null if none is active.</summary>
@@ -28,6 +29,11 @@ public static class CharacterSpawner
     {
         spawnedCharacter = null;
         preloadedCharacterPrefab = null;
+        if (runtimeUniformMaterial != null)
+        {
+            Object.Destroy(runtimeUniformMaterial);
+            runtimeUniformMaterial = null;
+        }
         if (sceneLoadedSubscribed)
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -112,6 +118,7 @@ public static class CharacterSpawner
 
     public static void PrepareGameplayWorld(Scene activeScene, bool pauseGameplay)
     {
+        GameSettings.EnsureLoaded();
         Application.targetFrameRate = 60;
         QualitySettings.vSyncCount = 1;
 
@@ -272,15 +279,18 @@ public static class CharacterSpawner
                 continue;
             }
 
-            Material runtimeMat = new Material(mat);
-            runtimeMat.DisableKeyword("_EMISSION");
-            runtimeMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
-            if (runtimeMat.HasProperty("_EmissionColor")) runtimeMat.SetColor("_EmissionColor", Color.black);
-            if (runtimeMat.HasProperty("_EmissionMap")) runtimeMat.SetTexture("_EmissionMap", null);
-            if (runtimeMat.HasProperty("_BaseColor")) runtimeMat.SetColor("_BaseColor", uniformColor);
-            if (runtimeMat.HasProperty("_Smoothness")) runtimeMat.SetFloat("_Smoothness", 0.22f);
-            if (runtimeMat.HasProperty("_Metallic")) runtimeMat.SetFloat("_Metallic", 0.06f);
-            renderer.sharedMaterial = runtimeMat;
+            if (runtimeUniformMaterial == null)
+            {
+                runtimeUniformMaterial = new Material(mat) { name = "RuntimePlayerUniformMat" };
+                runtimeUniformMaterial.DisableKeyword("_EMISSION");
+                runtimeUniformMaterial.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+                if (runtimeUniformMaterial.HasProperty("_EmissionColor")) runtimeUniformMaterial.SetColor("_EmissionColor", Color.black);
+                if (runtimeUniformMaterial.HasProperty("_EmissionMap")) runtimeUniformMaterial.SetTexture("_EmissionMap", null);
+                if (runtimeUniformMaterial.HasProperty("_BaseColor")) runtimeUniformMaterial.SetColor("_BaseColor", uniformColor);
+                if (runtimeUniformMaterial.HasProperty("_Smoothness")) runtimeUniformMaterial.SetFloat("_Smoothness", 0.22f);
+                if (runtimeUniformMaterial.HasProperty("_Metallic")) runtimeUniformMaterial.SetFloat("_Metallic", 0.06f);
+            }
+            renderer.sharedMaterial = runtimeUniformMaterial;
         }
     }
 
@@ -392,5 +402,10 @@ public static class CharacterSpawner
             Object.Destroy(spawnedCharacter);
         }
         spawnedCharacter = null;
+        if (runtimeUniformMaterial != null)
+        {
+            Object.Destroy(runtimeUniformMaterial);
+            runtimeUniformMaterial = null;
+        }
     }
 }

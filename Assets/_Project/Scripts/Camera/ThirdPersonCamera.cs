@@ -2,9 +2,8 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Responsive 360-degree third-person follow camera with mouse-look orbit, wall collision pull-in,
-/// and scroll zoom. Hold Z to zoom in: narrower field of view, closer shoulder camera, and slower mouse look.
-/// Locks cursor in Play Mode (press Escape or Left Alt to unlock, Left Click to re-lock).
+/// Responsive 360-degree third-person follow camera using GameInput and GameSettings.
+/// Uses GameLayers.CameraCollisionMask so zombies/pickups/player never pull the camera inward.
 /// </summary>
 public class ThirdPersonCamera : MonoBehaviour
 {
@@ -17,20 +16,14 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float pitch = 14f;
     [SerializeField] private float minPitch = -35f;
     [SerializeField] private float maxPitch = 65f;
-    [SerializeField] private float lookSensitivity = 0.16f;
     [SerializeField] private float zoomSensitivity = 0.5f;
     [SerializeField] private float followSmoothness = 22f;
 
     [Header("Hold Z to zoom")]
-    [Tooltip("Field of view while zoomed. The default camera FOV is used when not zooming.")]
     [SerializeField] private float zoomFieldOfView = 34f;
-    [Tooltip("Camera distance behind the player while zoomed.")]
     [SerializeField] private float zoomDistance = 2.4f;
-    [Tooltip("Shoulder offset while zoomed, so the view sits over the gun.")]
     [SerializeField] private float zoomShoulderOffset = 0.7f;
-    [Tooltip("Mouse look is multiplied by this while zoomed, for steadier aim.")]
     [SerializeField] private float zoomLookScale = 0.55f;
-    [Tooltip("How fast the zoom blends in and out.")]
     [SerializeField] private float zoomSpeed = 10f;
 
     private HumanController targetController;
@@ -41,19 +34,16 @@ public class ThirdPersonCamera : MonoBehaviour
     private float baseFieldOfView;
     private float zoomBlend;
 
-    /// <summary>True while the zoom key is held. Weapons read this to tighten their spread.</summary>
     public bool IsZoomed { get; private set; }
+    public bool BlockInput { get; set; }
 
     private void Awake()
     {
         cam = GetComponent<Camera>();
-        if (cam != null)
-        {
-            baseFieldOfView = cam.fieldOfView;
-        }
-
+        if (cam != null) baseFieldOfView = cam.fieldOfView;
         currentDistance = distance;
         currentHeightOffset = heightOffset;
+        GameSettings.EnsureLoaded();
     }
 
     private void Start()
@@ -74,38 +64,34 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (target == null)
-        {
-            return;
-        }
+        if (target == null) return;
 
-        Keyboard keyboard = Keyboard.current;
-        Mouse mouse = Mouse.current;
-
-        if (keyboard != null && (keyboard.escapeKey.wasPressedThisFrame || keyboard.leftAltKey.wasPressedThisFrame))
+        float dt = Time.deltaTime;
+        if (!BlockInput && GameInput.ToggleCursorPressed)
         {
             SetCursorLocked(Cursor.lockState != CursorLockMode.Locked);
         }
 
-        IsZoomed = keyboard != null && keyboard.zKey.isPressed;
-        zoomBlend = Mathf.Lerp(zoomBlend, IsZoomed ? 1f : 0f, 1f - Mathf.Exp(-zoomSpeed * Time.deltaTime));
+        IsZoomed = !BlockInput && GameInput.ZoomHeld;
+        zoomBlend = Mathf.Lerp(zoomBlend, IsZoomed ? 1f : 0f, 1f - Mathf.Exp(-zoomSpeed * dt));
 
-        if (mouse != null)
+        if (!BlockInput)
         {
-            if (Cursor.lockState != CursorLockMode.Locked && mouse.leftButton.wasPressedThisFrame)
+            Mouse mouse = Mouse.current;
+            if (Cursor.lockState != CursorLockMode.Locked && mouse != null && mouse.leftButton.wasPressedThisFrame)
             {
                 SetCursorLocked(true);
             }
 
             if (Cursor.lockState == CursorLockMode.Locked)
             {
-                Vector2 delta = mouse.delta.ReadValue();
-                float sensitivity = lookSensitivity * Mathf.Lerp(1f, zoomLookScale, zoomBlend);
+                Vector2 delta = GameInput.LookDelta;
+                float sensitivity = GameSettings.MouseSensitivity * Mathf.Lerp(1f, zoomLookScale, zoomBlend);
                 yaw += delta.x * sensitivity;
                 pitch = Mathf.Clamp(pitch - delta.y * sensitivity, minPitch, maxPitch);
             }
 
-            float scroll = mouse.scroll.ReadValue().y;
+            float scroll = GameInput.ScrollY;
             if (Mathf.Abs(scroll) > 0.01f)
             {
                 distance = Mathf.Clamp(distance - Mathf.Sign(scroll) * zoomSensitivity, minDistance, maxDistance);
@@ -118,7 +104,7 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         float desiredHeight = targetController != null ? targetController.CameraFocusHeight : heightOffset;
-        currentHeightOffset = Mathf.Lerp(currentHeightOffset, desiredHeight, 1f - Mathf.Exp(-12f * Time.deltaTime));
+        currentHeightOffset = Mathf.Lerp(currentHeightOffset, desiredHeight, 1f - Mathf.Exp(-12f * dt));
 
         float shoulder = Mathf.Lerp(shoulderOffset, zoomShoulderOffset, zoomBlend);
         float effectiveDistance = Mathf.Lerp(distance, Mathf.Min(distance, zoomDistance), zoomBlend);
@@ -128,7 +114,7 @@ public class ThirdPersonCamera : MonoBehaviour
         Vector3 desiredDir = -(rotation * Vector3.forward);
 
         float safeDistance = effectiveDistance;
-        if (Physics.SphereCast(focusPoint, 0.22f, desiredDir, out RaycastHit wallHit, effectiveDistance, ~0, QueryTriggerInteraction.Ignore))
+        if (Physics.SphereCast(focusPoint, 0.22f, desiredDir, out RaycastHit wallHit, effectiveDistance, GameLayers.CameraCollisionMask, QueryTriggerInteraction.Ignore))
         {
             if (!wallHit.transform.IsChildOf(target))
             {
@@ -136,10 +122,10 @@ public class ThirdPersonCamera : MonoBehaviour
             }
         }
 
-        currentDistance = Mathf.Lerp(currentDistance, safeDistance, 1f - Mathf.Exp(-18f * Time.deltaTime));
+        currentDistance = Mathf.Lerp(currentDistance, safeDistance, 1f - Mathf.Exp(-18f * dt));
         Vector3 desiredPosition = focusPoint + desiredDir * currentDistance;
 
-        float t = 1f - Mathf.Exp(-followSmoothness * Time.deltaTime);
+        float t = 1f - Mathf.Exp(-followSmoothness * dt);
         transform.position = Vector3.Lerp(transform.position, desiredPosition, t);
         transform.rotation = rotation;
     }
@@ -147,7 +133,7 @@ public class ThirdPersonCamera : MonoBehaviour
     private void SnapToTarget()
     {
         float desiredHeight = targetController != null ? targetController.CameraFocusHeight : heightOffset;
-        currentHeightOffset = Mathf.Lerp(currentHeightOffset, desiredHeight, 1f - Mathf.Exp(-12f * Time.deltaTime));
+        currentHeightOffset = desiredHeight;
 
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         Vector3 focusPoint = target.position + Vector3.up * currentHeightOffset + rotation * Vector3.right * shoulderOffset;
@@ -155,7 +141,7 @@ public class ThirdPersonCamera : MonoBehaviour
         transform.rotation = rotation;
     }
 
-    private static void SetCursorLocked(bool locked)
+    public static void SetCursorLocked(bool locked)
     {
         Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible = !locked;

@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Renders a crisp center-screen shooting target dot that turns red when aiming at a zombie
-/// and pulses subtly when firing. Throttles reticle raycast to 20 Hz for zero lag.
+/// Renders a crisp center-screen shooting dot that turns red on enemy aim, pulses when firing,
+/// displays X-shaped hitmarkers (white hit, gold headshot, red kill), and skips raycasts
+/// when the player is unarmed, swimming, riding a bike, paused, or dead.
 /// </summary>
 public class ShootingCrosshairUI : MonoBehaviour
 {
@@ -13,10 +14,19 @@ public class ShootingCrosshairUI : MonoBehaviour
 
     private Image dotImage;
     private RectTransform dotRect;
+    private CanvasGroup hitmarkerGroup;
+    private RectTransform hitmarkerRect;
+    private Image[] hitmarkerLines;
+
     private Texture2D dotTexture;
     private Sprite dotSprite;
     private PlayerWeapons playerWeapons;
+    private Health playerHealth;
+    private HumanController playerController;
+
     private float pulseTimer;
+    private float hitmarkerTimer;
+    private float hitmarkerDuration = 0.14f;
     private float nextTargetCheckTime;
     private bool aimingAtEnemy;
 
@@ -25,42 +35,85 @@ public class ShootingCrosshairUI : MonoBehaviour
         pulseTimer = 0.07f;
     }
 
+    public void TriggerHitmarker(bool kill, bool headshot)
+    {
+        hitmarkerDuration = kill ? 0.22f : 0.13f;
+        hitmarkerTimer = hitmarkerDuration;
+        Color c = headshot
+            ? new Color(1f, 0.85f, 0.18f, 1f)
+            : (kill ? new Color(1f, 0.20f, 0.18f, 1f) : Color.white);
+
+        if (hitmarkerLines != null)
+        {
+            for (int i = 0; i < hitmarkerLines.Length; i++)
+            {
+                if (hitmarkerLines[i] != null) hitmarkerLines[i].color = c;
+            }
+        }
+        if (hitmarkerRect != null)
+        {
+            hitmarkerRect.localScale = Vector3.one * (kill ? 1.25f : 1.0f);
+        }
+    }
+
     private void Awake()
     {
         BuildUI();
     }
 
+    private void OnEnable()
+    {
+        Bullet.EnemyHit += TriggerHitmarker;
+    }
+
+    private void OnDisable()
+    {
+        Bullet.EnemyHit -= TriggerHitmarker;
+        if (playerWeapons != null)
+        {
+            playerWeapons.MeleeEnemyHit -= TriggerHitmarker;
+        }
+    }
+
     private void OnDestroy()
     {
-        if (dotSprite != null)
-        {
-            Destroy(dotSprite);
-            dotSprite = null;
-        }
-
-        if (dotTexture != null)
-        {
-            Destroy(dotTexture);
-            dotTexture = null;
-        }
+        if (dotSprite != null) { Destroy(dotSprite); dotSprite = null; }
+        if (dotTexture != null) { Destroy(dotTexture); dotTexture = null; }
     }
 
     private void Update()
     {
-        if (dotImage == null)
-        {
-            return;
-        }
+        if (dotImage == null) return;
 
         if (playerWeapons == null)
         {
             playerWeapons = FindFirstObjectByType<PlayerWeapons>();
+            if (playerWeapons != null)
+            {
+                playerHealth = playerWeapons.GetComponent<Health>();
+                playerController = playerWeapons.GetComponent<HumanController>();
+                playerWeapons.MeleeEnemyHit += TriggerHitmarker;
+            }
         }
 
-        if (playerWeapons != null && Time.time >= nextTargetCheckTime)
+        bool canRaycast = playerWeapons != null &&
+                          playerWeapons.IsHoldingFirearm &&
+                          (playerHealth == null || !playerHealth.IsDead) &&
+                          (playerController == null || !playerController.IsSwimming) &&
+                          (MotorcycleInteractable.ActiveInstance == null || !MotorcycleInteractable.ActiveInstance.IsOccupied) &&
+                          Time.timeScale > 0f;
+
+        if (canRaycast)
         {
-            nextTargetCheckTime = Time.time + 0.05f;
-            playerWeapons.GetAimTargetPoint(out aimingAtEnemy);
+            if (Time.time >= nextTargetCheckTime)
+            {
+                nextTargetCheckTime = Time.time + 0.05f;
+                playerWeapons.GetAimTargetPoint(out aimingAtEnemy);
+            }
+        }
+        else
+        {
+            aimingAtEnemy = false;
         }
 
         dotImage.color = aimingAtEnemy ? enemyColor : normalColor;
@@ -71,9 +124,22 @@ public class ShootingCrosshairUI : MonoBehaviour
             float scale = 1f + Mathf.Clamp01(pulseTimer / 0.07f) * 0.45f;
             dotRect.localScale = Vector3.one * scale;
         }
-        else
+        else if (dotRect.localScale != Vector3.one)
         {
             dotRect.localScale = Vector3.one;
+        }
+
+        if (hitmarkerGroup != null)
+        {
+            if (hitmarkerTimer > 0f)
+            {
+                hitmarkerTimer -= Time.unscaledDeltaTime;
+                hitmarkerGroup.alpha = Mathf.Clamp01(hitmarkerTimer / hitmarkerDuration);
+            }
+            else if (hitmarkerGroup.alpha > 0f)
+            {
+                hitmarkerGroup.alpha = 0f;
+            }
         }
     }
 
@@ -104,6 +170,40 @@ public class ShootingCrosshairUI : MonoBehaviour
         dotImage.sprite = CreateTargetDotSprite();
         dotImage.color = normalColor;
         dotImage.raycastTarget = false;
+
+        // X-shaped hitmarker container around the reticle dot.
+        GameObject hmObj = new GameObject("Hitmarker", typeof(RectTransform), typeof(CanvasGroup));
+        hitmarkerRect = hmObj.GetComponent<RectTransform>();
+        hitmarkerRect.SetParent(canvasObj.transform, false);
+        hitmarkerRect.anchorMin = new Vector2(0.5f, 0.5f);
+        hitmarkerRect.anchorMax = new Vector2(0.5f, 0.5f);
+        hitmarkerRect.pivot = new Vector2(0.5f, 0.5f);
+        hitmarkerRect.sizeDelta = new Vector2(36f, 36f);
+        hitmarkerGroup = hmObj.GetComponent<CanvasGroup>();
+        hitmarkerGroup.alpha = 0f;
+        hitmarkerGroup.blocksRaycasts = false;
+        hitmarkerGroup.interactable = false;
+
+        hitmarkerLines = new Image[4];
+        Vector2[] dirs = { new Vector2(1, 1), new Vector2(-1, 1), new Vector2(1, -1), new Vector2(-1, -1) };
+        float[] angles = { 45f, -45f, -45f, 45f };
+        for (int i = 0; i < 4; i++)
+        {
+            GameObject line = new GameObject("Tick_" + i, typeof(RectTransform), typeof(Image));
+            RectTransform lr = line.GetComponent<RectTransform>();
+            lr.SetParent(hitmarkerRect, false);
+            lr.anchorMin = new Vector2(0.5f, 0.5f);
+            lr.anchorMax = new Vector2(0.5f, 0.5f);
+            lr.pivot = new Vector2(0.5f, 0.5f);
+            lr.anchoredPosition = dirs[i] * 10f;
+            lr.sizeDelta = new Vector2(10f, 2.5f);
+            lr.localRotation = Quaternion.Euler(0f, 0f, angles[i]);
+
+            Image img = line.GetComponent<Image>();
+            img.color = Color.white;
+            img.raycastTarget = false;
+            hitmarkerLines[i] = img;
+        }
     }
 
     private Sprite CreateTargetDotSprite()

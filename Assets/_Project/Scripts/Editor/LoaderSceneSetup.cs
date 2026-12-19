@@ -1,10 +1,12 @@
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// Keeps LoaderScene at Build Settings index 0 followed by SampleScene and Scene_A.
+/// Keeps LoaderScene at Build Settings index 0 followed by SampleScene and Scene_A,
+/// and sets LoaderScene as the Play Mode start scene so the game always starts with the Main Menu.
 /// </summary>
 [InitializeOnLoad]
 public static class LoaderSceneSetup
@@ -20,6 +22,12 @@ public static class LoaderSceneSetup
         if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isUpdating)
         {
             return;
+        }
+
+        SceneAsset loaderAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(GameLoader.LoaderScenePath);
+        if (loaderAsset != null && EditorSceneManager.playModeStartScene != loaderAsset)
+        {
+            EditorSceneManager.playModeStartScene = loaderAsset;
         }
 
         string[] orderedPaths =

@@ -12,10 +12,10 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public class GameLoader : MonoBehaviour
 {
-    public const string LoaderSceneName = "LoaderScene";
-    public const string LoaderScenePath = "Assets/_Project/Scenes/LoaderScene.unity";
-    public const string SampleSceneName = "SampleScene";
-    public const string SampleScenePath = "Assets/_Project/Scenes/SampleScene.unity";
+    public const string LoaderSceneName = GameConstants.LoaderSceneName;
+    public const string LoaderScenePath = GameConstants.LoaderScenePath;
+    public const string SampleSceneName = GameConstants.SampleSceneName;
+    public const string SampleScenePath = GameConstants.SampleScenePath;
 
     private static GameLoader instance;
 
@@ -30,6 +30,10 @@ public class GameLoader : MonoBehaviour
     private static void ResetStaticState()
     {
         instance = null;
+        Time.timeScale = 1f;
+        WorldBootstrap.ReleaseRuntimeMaterials();
+        Bullet.ReleaseSharedMaterials();
+        WorldMaterialUpgrader.ReleaseCreatedMaterials();
         IsManagedLoading = false;
         IsLoadingComplete = false;
         IsGameplayStarted = false;
@@ -44,9 +48,23 @@ public class GameLoader : MonoBehaviour
             instance = null;
         }
 
+        Time.timeScale = 1f;
         IsManagedLoading = false;
         IsLoadingComplete = false;
         IsGameplayStarted = false;
+    }
+
+    private static void ReleaseStaleRuntimeMaterials()
+    {
+        Scene sceneA = SceneManager.GetSceneByName(GameConstants.FloodedGroundsSceneName);
+        if (sceneA.IsValid() && sceneA.isLoaded)
+        {
+            return;
+        }
+
+        WorldBootstrap.ReleaseRuntimeMaterials();
+        Bullet.ReleaseSharedMaterials();
+        WorldMaterialUpgrader.ReleaseCreatedMaterials();
     }
 
     private void Awake()
@@ -59,6 +77,10 @@ public class GameLoader : MonoBehaviour
 
         instance = this;
         DontDestroyOnLoad(gameObject);
+
+        // Release materials from any previous scene only after it has finished unloading
+        // so water and upgraded world surfaces never flash pink during transitions.
+        ReleaseStaleRuntimeMaterials();
 
         IsManagedLoading = true;
         IsLoadingComplete = false;

@@ -129,6 +129,7 @@ GameObject:
   - component: {fileID: 100004}
   - component: {fileID: 100002}
   - component: {fileID: 100003}
+  - component: {fileID: 100005}
   m_Layer: 0
   m_Name: LoaderCamera
   m_TagString: Untagged
@@ -231,6 +232,14 @@ MonoBehaviour:
     mipBias: 0
     varianceClampScale: 0.9
     contrastAdaptiveSharpening: 0.5
+--- !u!81 &100005
+AudioListener:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 100001}
+  m_Enabled: 1
 --- !u!4 &100004
 Transform:
   m_ObjectHideFlags: 0

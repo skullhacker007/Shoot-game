@@ -2,34 +2,32 @@ using Conquerror.Interaction;
 using UnityEngine;
 
 /// <summary>
-/// Shared base for world pickups (weapons, syringes). Owns the trigger collider, resting the pickup on a
-/// surface using renderer bounds, and the spin and bob hover motion. Subclasses decide what happens on interact.
+/// Shared base for world pickups (weapons, syringes). Owns the trigger collider, layer assignment,
+/// surface placement, and distance-culled spin/bob hover animation.
 /// </summary>
 public abstract class WorldPickup : Interactable
 {
+    private const float HoverCullDistanceSq = 55f * 55f;
+
     [SerializeField] private float spinSpeed = 60f;
+
+    private static Camera cachedCam;
 
     private float hoverBaseY;
     private float bobPhase;
     private bool hasHoverBase;
 
-    /// <summary>Default gap between the surface and the pickup's pivot, in metres.</summary>
     protected virtual float RestClearance => 0.12f;
-
-    /// <summary>Smallest distance the pickup's lowest point may sit below its pivot, in metres.</summary>
     protected virtual float MinClearanceBelowPivot => 0.18f;
-
-    /// <summary>Vertical bob amplitude, in metres.</summary>
     protected virtual float BobAmplitude => 0.055f;
 
-    /// <summary>Call from the subclass Awake after its own setup.</summary>
     protected void InitializeHover()
     {
         bobPhase = Random.Range(0f, Mathf.PI * 2f);
         MakeTriggerCollider(gameObject);
+        GameLayers.SetLayerRecursively(gameObject, GameLayers.PickupLayer);
     }
 
-    /// <summary>Rests the pickup so its lowest renderer bound sits at the surface point plus the rest clearance.</summary>
     public void PlaceOnSurface(Vector3 surfacePoint)
     {
         float clearance = RestClearance;
@@ -53,7 +51,6 @@ public abstract class WorldPickup : Interactable
         hasHoverBase = true;
     }
 
-    /// <summary>Turns every collider on the object into a trigger, or adds a trigger sphere when there is none.</summary>
     protected static void MakeTriggerCollider(GameObject target)
     {
         Collider[] colliders = target.GetComponentsInChildren<Collider>(true);
@@ -73,6 +70,16 @@ public abstract class WorldPickup : Interactable
 
     private void Update()
     {
+        if (cachedCam == null || !cachedCam.isActiveAndEnabled)
+        {
+            cachedCam = Camera.main;
+        }
+
+        if (cachedCam != null && (cachedCam.transform.position - transform.position).sqrMagnitude > HoverCullDistanceSq)
+        {
+            return;
+        }
+
         transform.Rotate(0f, spinSpeed * Time.deltaTime, 0f, Space.World);
         if (hasHoverBase)
         {

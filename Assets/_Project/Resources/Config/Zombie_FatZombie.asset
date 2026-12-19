@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 028ef1aa015bf3449b8c179db87fda9b, type: 3}
+  m_Name: Zombie_FatZombie
+  m_EditorClassIdentifier: Shoot.Runtime::ZombieArchetypeSO
+  id: FatZombie
+  displayName: Fat Zombie
+  resourcePath: Enemies/FatZombie
+  sourcePrefabPath: Assets/_Project/Characters/FatZombie/Prefab/URP/FatZombie_URP.prefab
+  spawnWeight: 2
+  maxHealth: 220
+  moveSpeed: 1.65
+  patrolSpeed: 0.85
+  chaseRange: 34
+  attackRange: 1.95
+  attackHitRadius: 2.35
+  attackDamagePercent: 2.5
+  attackCooldown: 1.65
+  colliderHeight: 1.85
+  colliderRadius: 0.5

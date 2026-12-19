@@ -8,7 +8,23 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public static class WorldBootstrap
 {
-    /// <summary>Turns off all shadows and makes sure there is ground under the origin. Call before spawning the player.</summary>
+    private static Material runtimeGroundMaterial;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        runtimeGroundMaterial = null;
+    }
+
+    public static void ReleaseRuntimeMaterials()
+    {
+        if (runtimeGroundMaterial != null)
+        {
+            Object.Destroy(runtimeGroundMaterial);
+            runtimeGroundMaterial = null;
+        }
+    }
+
     public static void EnsureLightingAndGround()
     {
         foreach (Light light in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
@@ -28,7 +44,7 @@ public static class WorldBootstrap
 
     private static void EnsureGroundExists()
     {
-        if (Physics.Raycast(new Vector3(0f, 1f, 0f), Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore))
+        if (Physics.Raycast(new Vector3(0f, 1f, 0f), Vector3.down, 5f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
         {
             return;
         }
@@ -47,9 +63,9 @@ public static class WorldBootstrap
             Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
             if (urpLit != null)
             {
-                Material mat = new Material(urpLit);
-                mat.color = new Color(0.26f, 0.28f, 0.31f, 1f);
-                renderer.sharedMaterial = mat;
+                runtimeGroundMaterial ??= new Material(urpLit) { name = "RuntimeGroundMat" };
+                runtimeGroundMaterial.color = new Color(0.26f, 0.28f, 0.31f, 1f);
+                renderer.sharedMaterial = runtimeGroundMaterial;
             }
         }
     }
@@ -67,7 +83,7 @@ public static class WorldBootstrap
 
     private static void EnsureFloodedGroundsBackground(Scene activeScene)
     {
-        if (activeScene.path != "Assets/_Project/Scenes/SampleScene.unity" && activeScene.name != "SampleScene")
+        if (activeScene.path != GameConstants.SampleScenePath && activeScene.name != GameConstants.SampleSceneName)
         {
             return;
         }

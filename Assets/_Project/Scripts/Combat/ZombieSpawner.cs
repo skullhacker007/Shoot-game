@@ -4,17 +4,35 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Manages endless, frame-budgeted zombie spawning around the traveling player:
-/// maintains a dense horde of 75 zombies across all ZombieCatalog archetypes,
-/// spawns in a 18-96 m band around the player (out of close camera view),
-/// removes far-away out-of-view non-chasing zombies, and fills the world smoothly across frames.
+/// Manages pooled, endless, frame-budgeted zombie spawning around the player.
+/// Eliminates runtime Instantiate/Destroy churn with per-archetype pools, caches component references
+/// in ZombieEntry records, updates the O(1) spatial hash grid once per frame, uses a zero-alloc float
+/// respawn queue instead of per-kill coroutines, and scales horde wave intensity smoothly over kills.
 /// </summary>
 public class ZombieSpawner : MonoBehaviour
 {
+    private struct ZombieEntry
+    {
+        public GameObject GameObject;
+        public Transform Transform;
+        public ZombieAI AI;
+        public Health Health;
+        public ArchetypeRef Archetype;
+        public Action DeathHandler;
+    }
+
+    private sealed class ArchetypeRef
+    {
+        public string Id;
+    }
+
+    private const int KillsPerWave = 12;
+
     private static readonly Dictionary<string, GameObject> PreloadedPrefabs = new Dictionary<string, GameObject>();
 
     [Header("Cap & Pacing")]
-    [SerializeField] private int maxAnimatedZombies = 75;
+    [SerializeField] private int baseMaxAnimatedZombies = 60;
+    [SerializeField] private int hardMaxAnimatedZombies = 85;
     [SerializeField] private int spawnsPerFrame = 4;
     [SerializeField] private float respawnDelay = 2.5f;
 
@@ -23,26 +41,33 @@ public class ZombieSpawner : MonoBehaviour
     [SerializeField] private float maxSpawnDistance = 96f;
     [SerializeField] private float minCameraVisibleDistance = 40f;
     [SerializeField] private float despawnDistance = 120f;
-    [SerializeField] private float cullCheckInterval = 0.25f;
+    [SerializeField] private float cullCheckInterval = 0.35f;
     [SerializeField] private float minZombieSpacing = 5.5f;
 
     public static ZombieSpawner ActiveInstance { get; private set; }
     public static int SessionKillCount { get; private set; }
+    public static int CurrentWave { get; private set; } = 1;
     public static event Action<int> KillsChanged;
+    public static event Action<int> WaveChanged;
 
-    private readonly List<GameObject> activeZombies = new List<GameObject>();
-    private readonly Dictionary<GameObject, Action> deathHandlers = new Dictionary<GameObject, Action>();
+    private readonly List<ZombieEntry> activeEntries = new List<ZombieEntry>(96);
+    private readonly List<ZombieEntry> corpseEntries = new List<ZombieEntry>(24);
+    private readonly Dictionary<string, Stack<GameObject>> zombiePools = new Dictionary<string, Stack<GameObject>>();
+    private readonly List<float> respawnTimers = new List<float>(32);
     private readonly Plane[] frustumPlanes = new Plane[6];
+    private readonly ZombieSpatialGrid spatialGrid = new ZombieSpatialGrid(3.5f);
 
     private Transform playerTransform;
+    private Camera cachedCam;
+    private Transform poolRoot;
     private int spawnCounter;
-    private int pendingDeathRespawns;
     private float nextCullTime;
     private float nextRetrySpawnTime;
     private bool gameplayStarted;
 
-    public int ActiveZombieCount => activeZombies.Count;
-    public int MaxAnimatedZombies => maxAnimatedZombies;
+    public int ActiveZombieCount => activeEntries.Count;
+    public int MaxAnimatedZombies => Mathf.Min(hardMaxAnimatedZombies, baseMaxAnimatedZombies + (CurrentWave - 1) * 4);
+    public float WaveSpeedMultiplier => Mathf.Min(1.45f, 1f + (CurrentWave - 1) * 0.06f);
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
@@ -50,7 +75,16 @@ public class ZombieSpawner : MonoBehaviour
         PreloadedPrefabs.Clear();
         ActiveInstance = null;
         SessionKillCount = 0;
+        CurrentWave = 1;
         KillsChanged = null;
+        WaveChanged = null;
+    }
+
+    private void Awake()
+    {
+        GameObject root = new GameObject("ZombiePool");
+        root.transform.SetParent(transform, false);
+        poolRoot = root.transform;
     }
 
     private void OnEnable()
@@ -60,10 +94,16 @@ public class ZombieSpawner : MonoBehaviour
 
     private void OnDisable()
     {
+        DetachAllDeathHandlers();
         if (ActiveInstance == this)
         {
             ActiveInstance = null;
         }
+    }
+
+    private void OnDestroy()
+    {
+        DetachAllDeathHandlers();
     }
 
     public static IEnumerator PreloadPrefabsRoutine()
@@ -124,11 +164,13 @@ public class ZombieSpawner : MonoBehaviour
         return loaded;
     }
 
-    /// <summary>Called once loading finishes so zombies begin spreading across the map a few per frame.</summary>
     public void BeginGameplaySpawning()
     {
         SessionKillCount = 0;
+        CurrentWave = 1;
+        respawnTimers.Clear();
         KillsChanged?.Invoke(SessionKillCount);
+        WaveChanged?.Invoke(CurrentWave);
         gameplayStarted = true;
         nextCullTime = Time.time + cullCheckInterval;
         nextRetrySpawnTime = 0f;
@@ -146,34 +188,41 @@ public class ZombieSpawner : MonoBehaviour
             return;
         }
 
-        Camera cam = Camera.main;
+        float dt = Time.deltaTime;
+        TickRespawnTimers(dt);
+        RecycleFinishedCorpses();
+        RebuildSpatialGrid();
+
+        if (cachedCam == null || !cachedCam.isActiveAndEnabled)
+        {
+            cachedCam = Camera.main;
+        }
 
         if (Time.time >= nextCullTime)
         {
             nextCullTime = Time.time + cullCheckInterval;
-            CullFarOutOfViewZombies(playerPos, cam);
+            CullFarOutOfViewZombies(playerPos, cachedCam);
         }
 
-        PruneNullOrDeadZombies();
-
-        int totalAccounted = activeZombies.Count + pendingDeathRespawns;
-        if (totalAccounted >= maxAnimatedZombies || Time.time < nextRetrySpawnTime)
+        int cap = MaxAnimatedZombies;
+        int totalAccounted = activeEntries.Count + respawnTimers.Count;
+        if (totalAccounted >= cap || Time.time < nextRetrySpawnTime)
         {
             return;
         }
 
-        int needed = maxAnimatedZombies - totalAccounted;
+        int needed = cap - totalAccounted;
         int batch = Mathf.Min(Mathf.Max(1, spawnsPerFrame), needed);
         int spawnedThisFrame = 0;
 
         for (int i = 0; i < batch; i++)
         {
-            if (activeZombies.Count + pendingDeathRespawns >= maxAnimatedZombies)
+            if (activeEntries.Count + respawnTimers.Count >= cap)
             {
                 break;
             }
 
-            if (TrySpawnZombieAroundPlayer(playerPos, cam))
+            if (TrySpawnZombieAroundPlayer(playerPos, cachedCam))
             {
                 spawnedThisFrame++;
             }
@@ -181,8 +230,61 @@ public class ZombieSpawner : MonoBehaviour
 
         if (spawnedThisFrame == 0)
         {
-            // Back off briefly if the player is in a spot with no dry out-of-view ground (e.g. middle of deep water).
             nextRetrySpawnTime = Time.time + 0.25f;
+        }
+    }
+
+    private void TickRespawnTimers(float dt)
+    {
+        for (int i = respawnTimers.Count - 1; i >= 0; i--)
+        {
+            float remaining = respawnTimers[i] - dt;
+            if (remaining <= 0f)
+            {
+                respawnTimers.RemoveAt(i);
+            }
+            else
+            {
+                respawnTimers[i] = remaining;
+            }
+        }
+    }
+
+    private void RebuildSpatialGrid()
+    {
+        spatialGrid.Clear();
+        for (int i = activeEntries.Count - 1; i >= 0; i--)
+        {
+            ZombieEntry entry = activeEntries[i];
+            if (entry.GameObject == null)
+            {
+                activeEntries.RemoveAt(i);
+                continue;
+            }
+
+            if (entry.AI != null && entry.AI.IsAlive)
+            {
+                spatialGrid.Add(entry.AI, entry.Transform.position);
+            }
+        }
+    }
+
+    private void RecycleFinishedCorpses()
+    {
+        for (int i = corpseEntries.Count - 1; i >= 0; i--)
+        {
+            ZombieEntry entry = corpseEntries[i];
+            if (entry.GameObject == null)
+            {
+                corpseEntries.RemoveAt(i);
+                continue;
+            }
+
+            if (entry.AI == null || entry.AI.ReadyToReturnToPool)
+            {
+                corpseEntries.RemoveAt(i);
+                ReturnToPool(entry.Archetype.Id, entry.GameObject);
+            }
         }
     }
 
@@ -214,26 +316,6 @@ public class ZombieSpawner : MonoBehaviour
         return true;
     }
 
-    private void PruneNullOrDeadZombies()
-    {
-        for (int i = activeZombies.Count - 1; i >= 0; i--)
-        {
-            GameObject zombie = activeZombies[i];
-            if (zombie == null)
-            {
-                activeZombies.RemoveAt(i);
-                continue;
-            }
-
-            Health health = zombie.GetComponent<Health>();
-            if (health != null && health.IsDead)
-            {
-                DetachDeathHandler(zombie, health);
-                activeZombies.RemoveAt(i);
-            }
-        }
-    }
-
     private void CullFarOutOfViewZombies(Vector3 playerPos, Camera cam)
     {
         if (cam != null)
@@ -243,46 +325,41 @@ public class ZombieSpawner : MonoBehaviour
 
         float despawnSq = despawnDistance * despawnDistance;
 
-        for (int i = activeZombies.Count - 1; i >= 0; i--)
+        for (int i = activeEntries.Count - 1; i >= 0; i--)
         {
-            GameObject zombie = activeZombies[i];
-            if (zombie == null)
+            ZombieEntry entry = activeEntries[i];
+            if (entry.GameObject == null)
             {
-                activeZombies.RemoveAt(i);
+                activeEntries.RemoveAt(i);
                 continue;
             }
 
-            Health health = zombie.GetComponent<Health>();
-            if (health != null && health.IsDead)
+            if (entry.Health != null && entry.Health.IsDead)
             {
-                DetachDeathHandler(zombie, health);
-                activeZombies.RemoveAt(i);
+                MoveEntryToCorpses(i);
                 continue;
             }
 
-            ZombieAI ai = zombie.GetComponent<ZombieAI>();
-            if (ai != null && ai.IsChasing)
+            if (entry.AI != null && entry.AI.IsChasing)
             {
-                // Never remove zombies that are chasing the player.
                 continue;
             }
 
-            Vector3 delta = zombie.transform.position - playerPos;
+            Vector3 delta = entry.Transform.position - playerPos;
             delta.y = 0f;
             if (delta.sqrMagnitude <= despawnSq)
             {
                 continue;
             }
 
-            if (cam != null && IsPositionVisibleToCamera(cam, zombie.transform.position, 0.04f))
+            if (cam != null && IsPositionVisibleToCamera(cam, entry.Transform.position, 0.04f))
             {
-                // Keep zombies visible in the camera view even if far away.
                 continue;
             }
 
-            DetachDeathHandler(zombie, health);
-            activeZombies.RemoveAt(i);
-            Destroy(zombie);
+            DetachDeathHandler(entry);
+            activeEntries.RemoveAt(i);
+            ReturnToPool(entry.Archetype.Id, entry.GameObject);
         }
     }
 
@@ -296,10 +373,9 @@ public class ZombieSpawner : MonoBehaviour
         ZombieArchetype archetype = ZombieCatalog.PickForSpawnIndex(spawnCounter);
         spawnCounter++;
 
-        GameObject prefab = GetEnemyPrefab(archetype.ResourcePath);
-        if (prefab == null)
+        GameObject zombie = RentFromPool(archetype);
+        if (zombie == null)
         {
-            Debug.LogWarning($"ZombieSpawner: could not load '{archetype.ResourcePath}' from Resources. Run Tools > Setup Enemies in Unity.");
             return false;
         }
 
@@ -309,69 +385,136 @@ public class ZombieSpawner : MonoBehaviour
             ? Quaternion.LookRotation(lookDir.normalized) * Quaternion.Euler(0f, UnityEngine.Random.Range(-25f, 25f), 0f)
             : Quaternion.identity;
 
-        GameObject zombie = Instantiate(prefab, spawnPos, rotation);
-        zombie.name = prefab.name + "_" + spawnCounter;
-        activeZombies.Add(zombie);
-
-        CharacterController cc = zombie.GetComponent<CharacterController>();
-        if (cc != null)
-        {
-            cc.enabled = false;
-            zombie.transform.position = spawnPos;
-            cc.enabled = true;
-        }
-
+        zombie.name = archetype.Id + "_" + spawnCounter;
         ZombieAI ai = zombie.GetComponent<ZombieAI>();
+        Health health = zombie.GetComponent<Health>();
+
         if (ai != null)
         {
-            ai.SetHomePoint(spawnPos);
+            ai.SetSpatialGrid(spatialGrid);
+            ai.ResetForPool(spawnPos, rotation, archetype, WaveSpeedMultiplier);
+        }
+        else
+        {
+            zombie.transform.SetPositionAndRotation(spawnPos, rotation);
+            zombie.SetActive(true);
         }
 
-        Health health = zombie.GetComponent<Health>();
+        ArchetypeRef archRef = new ArchetypeRef { Id = archetype.Id };
+        ZombieEntry entry = new ZombieEntry
+        {
+            GameObject = zombie,
+            Transform = zombie.transform,
+            AI = ai,
+            Health = health,
+            Archetype = archRef,
+        };
+
         if (health != null)
         {
-            Action onDied = null;
-            onDied = () =>
-            {
-                health.Died -= onDied;
-                deathHandlers.Remove(zombie);
-                activeZombies.Remove(zombie);
-                SessionKillCount++;
-                KillsChanged?.Invoke(SessionKillCount);
-                if (this != null && gameObject.activeInHierarchy)
-                {
-                    StartCoroutine(ReleaseDeathRespawnSlotAfterDelay());
-                }
-            };
-            deathHandlers[zombie] = onDied;
+            Action onDied = () => HandleZombieDied(zombie);
+            entry.DeathHandler = onDied;
             health.Died += onDied;
         }
 
+        activeEntries.Add(entry);
         return true;
     }
 
-    private void DetachDeathHandler(GameObject zombie, Health health)
+    private GameObject RentFromPool(ZombieArchetype archetype)
+    {
+        if (zombiePools.TryGetValue(archetype.Id, out Stack<GameObject> pool))
+        {
+            while (pool.Count > 0)
+            {
+                GameObject pooled = pool.Pop();
+                if (pooled != null)
+                {
+                    return pooled;
+                }
+            }
+        }
+
+        GameObject prefab = GetEnemyPrefab(archetype.ResourcePath);
+        if (prefab == null)
+        {
+            Debug.LogWarning($"ZombieSpawner: could not load '{archetype.ResourcePath}' from Resources. Run Tools > Setup Enemies in Unity.");
+            return null;
+        }
+
+        GameObject instance = Instantiate(prefab, poolRoot);
+        GameLayers.SetLayerRecursively(instance, GameLayers.ZombieLayer);
+        return instance;
+    }
+
+    private void ReturnToPool(string archetypeId, GameObject zombie)
     {
         if (zombie == null)
         {
             return;
         }
 
-        if (deathHandlers.TryGetValue(zombie, out Action handler))
+        zombie.SetActive(false);
+        if (!zombiePools.TryGetValue(archetypeId, out Stack<GameObject> pool))
         {
-            if (health != null)
+            pool = new Stack<GameObject>(24);
+            zombiePools[archetypeId] = pool;
+        }
+        pool.Push(zombie);
+    }
+
+    private void HandleZombieDied(GameObject zombie)
+    {
+        int idx = -1;
+        for (int i = 0; i < activeEntries.Count; i++)
+        {
+            if (activeEntries[i].GameObject == zombie)
             {
-                health.Died -= handler;
+                idx = i;
+                break;
             }
-            deathHandlers.Remove(zombie);
+        }
+
+        if (idx >= 0)
+        {
+            MoveEntryToCorpses(idx);
+        }
+
+        SessionKillCount++;
+        KillsChanged?.Invoke(SessionKillCount);
+
+        int newWave = 1 + (SessionKillCount / KillsPerWave);
+        if (newWave > CurrentWave)
+        {
+            CurrentWave = newWave;
+            WaveChanged?.Invoke(CurrentWave);
+        }
+
+        respawnTimers.Add(respawnDelay);
+    }
+
+    private void MoveEntryToCorpses(int activeIndex)
+    {
+        ZombieEntry entry = activeEntries[activeIndex];
+        DetachDeathHandler(entry);
+        activeEntries.RemoveAt(activeIndex);
+        corpseEntries.Add(entry);
+    }
+
+    private static void DetachDeathHandler(ZombieEntry entry)
+    {
+        if (entry.Health != null && entry.DeathHandler != null)
+        {
+            entry.Health.Died -= entry.DeathHandler;
         }
     }
 
-    private IEnumerator ReleaseDeathRespawnSlotAfterDelay()
+    private void DetachAllDeathHandlers()
     {
-        pendingDeathRespawns++;
-        yield return new WaitForSeconds(respawnDelay);
-        pendingDeathRespawns = Mathf.Max(0, pendingDeathRespawns - 1);
+        for (int i = 0; i < activeEntries.Count; i++)
+        {
+            DetachDeathHandler(activeEntries[i]);
+        }
     }
 
     private bool TryFindSpawnPoint(Vector3 playerPos, Camera cam, out Vector3 spawnPos)
@@ -383,7 +526,6 @@ public class ZombieSpawner : MonoBehaviour
 
         Vector3 baseForward = GetCameraFlatForward(cam, playerTransform);
 
-        // Occasional building/porch ambush spot within valid spacing.
         if (spawnCounter % 5 == 0 && FloodedGroundsBackground.TryFindBuildingSpotInBand(
                 playerPos,
                 minSpawnDistance,
@@ -394,7 +536,6 @@ public class ZombieSpawner : MonoBehaviour
             return true;
         }
 
-        // Golden-angle spiral (137.508 deg) scatters spawns uniformly around 360 degrees and across depth bands.
         float goldenAngle = (spawnCounter * 137.508f) % 360f;
         for (int attempt = 0; attempt < 24; attempt++)
         {
@@ -432,22 +573,21 @@ public class ZombieSpawner : MonoBehaviour
             return false;
         }
 
-        // Keep close spawns behind/outside camera view, while letting distant ambient zombies roam ahead naturally.
         if (cam != null && distSq < minCameraVisibleDistance * minCameraVisibleDistance && IsPositionVisibleToCamera(cam, groundPos, 0.08f))
         {
             return false;
         }
 
         float minSpacingSq = requiredSpacing * requiredSpacing;
-        for (int i = 0; i < activeZombies.Count; i++)
+        for (int i = 0; i < activeEntries.Count; i++)
         {
-            GameObject existing = activeZombies[i];
+            Transform existing = activeEntries[i].Transform;
             if (existing == null)
             {
                 continue;
             }
 
-            Vector3 d = existing.transform.position - groundPos;
+            Vector3 d = existing.position - groundPos;
             d.y = 0f;
             if (d.sqrMagnitude < minSpacingSq)
             {

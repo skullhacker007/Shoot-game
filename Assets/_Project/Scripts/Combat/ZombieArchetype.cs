@@ -3,8 +3,6 @@ using UnityEngine;
 
 /// <summary>
 /// Immutable gameplay and prefab specification for a zombie enemy archetype.
-/// Serves as the single source of truth for both Editor prefab generation (EnemySetup)
-/// and runtime spawning (ZombieSpawner).
 /// </summary>
 public sealed class ZombieArchetype
 {
@@ -63,10 +61,11 @@ public sealed class ZombieArchetype
 
 /// <summary>
 /// Central registry of all zombie enemy archetypes active in the game.
+/// Loads from Resources/Config/ZombieCatalog when available, with deterministic defaults otherwise.
 /// </summary>
 public static class ZombieCatalog
 {
-    private static readonly ZombieArchetype[] Archetypes =
+    private static readonly ZombieArchetype[] DefaultArchetypes =
     {
         new ZombieArchetype(
             id: "ShirtlessZombie",
@@ -137,40 +136,75 @@ public static class ZombieCatalog
             colliderRadius: 0.50f),
     };
 
-    private static readonly int[] WeightedSchedule = BuildWeightedSchedule();
+    private static ZombieArchetype[] activeArchetypes;
+    private static int[] weightedSchedule;
 
-    public static IReadOnlyList<ZombieArchetype> All => Archetypes;
-
-    /// <summary>
-    /// Selects an archetype for the given spawn sequence number, ensuring every type spawns
-    /// early and continuing with a balanced weighted mix thereafter.
-    /// </summary>
-    public static ZombieArchetype PickForSpawnIndex(int spawnIndex)
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
     {
-        if (spawnIndex >= 0 && spawnIndex < Archetypes.Length)
-        {
-            return Archetypes[spawnIndex];
-        }
-
-        int slot = Mathf.Abs(spawnIndex) % WeightedSchedule.Length;
-        return Archetypes[WeightedSchedule[slot]];
+        activeArchetypes = null;
+        weightedSchedule = null;
     }
 
-    private static int[] BuildWeightedSchedule()
+    private static void EnsureInitialized()
+    {
+        if (activeArchetypes != null)
+        {
+            return;
+        }
+
+        ZombieCatalogSO asset = Resources.Load<ZombieCatalogSO>(GameConstants.ZombieCatalogResourcePath);
+        if (asset != null && asset.archetypes != null && asset.archetypes.Count > 0)
+        {
+            var list = new List<ZombieArchetype>(asset.archetypes.Count);
+            for (int i = 0; i < asset.archetypes.Count; i++)
+            {
+                if (asset.archetypes[i] != null && !string.IsNullOrEmpty(asset.archetypes[i].id))
+                {
+                    list.Add(asset.archetypes[i].ToRuntime());
+                }
+            }
+            activeArchetypes = list.Count > 0 ? list.ToArray() : DefaultArchetypes;
+        }
+        else
+        {
+            activeArchetypes = DefaultArchetypes;
+        }
+
+        weightedSchedule = BuildWeightedSchedule(activeArchetypes);
+    }
+
+    public static IReadOnlyList<ZombieArchetype> All
+    {
+        get { EnsureInitialized(); return activeArchetypes; }
+    }
+
+    public static ZombieArchetype PickForSpawnIndex(int spawnIndex)
+    {
+        EnsureInitialized();
+        if (spawnIndex >= 0 && spawnIndex < activeArchetypes.Length)
+        {
+            return activeArchetypes[spawnIndex];
+        }
+
+        int slot = Mathf.Abs(spawnIndex) % weightedSchedule.Length;
+        return activeArchetypes[weightedSchedule[slot]];
+    }
+
+    private static int[] BuildWeightedSchedule(ZombieArchetype[] archetypes)
     {
         var schedule = new List<int>();
         int remaining = 0;
-        var counts = new int[Archetypes.Length];
-        for (int i = 0; i < Archetypes.Length; i++)
+        var counts = new int[archetypes.Length];
+        for (int i = 0; i < archetypes.Length; i++)
         {
-            counts[i] = Archetypes[i].SpawnWeight;
+            counts[i] = archetypes[i].SpawnWeight;
             remaining += counts[i];
         }
 
-        // Round-robin interleave by remaining weight so types alternate smoothly without clumps.
         while (remaining > 0)
         {
-            for (int i = 0; i < Archetypes.Length; i++)
+            for (int i = 0; i < archetypes.Length; i++)
             {
                 if (counts[i] <= 0)
                 {

@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 /// <summary>
 /// Flexible third-person character controller supporting Standing, Crouching ('C'), Prone/Sleep ('X'),
@@ -49,6 +48,7 @@ public class HumanController : MonoBehaviour
     private Animator animator;
     private CharacterController controller;
     private PlayerWeapons playerWeapons;
+    private Camera cachedMainCam;
 
     // Cached humanoid bones for clean Prone ('X'), Crouch ('C'), Running, and Swimming poses.
     private Transform hipsBone;
@@ -115,6 +115,8 @@ public class HumanController : MonoBehaviour
         playerWeapons = GetComponent<PlayerWeapons>();
 
         animator.applyRootMotion = false;
+        GameLayers.SetLayerRecursively(gameObject, GameLayers.PlayerLayer);
+        BlobShadow.Attach(gameObject, 0.50f);
         CacheHumanoidBones();
         ApplyControllerDimensions(1.8f, 0.3f);
     }
@@ -156,20 +158,18 @@ public class HumanController : MonoBehaviour
             return;
         }
 
-        Keyboard keyboard = Keyboard.current;
-        Mouse mouse = Mouse.current;
-
-        UpdateWaterAndStance(keyboard, dt);
+        UpdateWaterAndStance(dt);
         UpdateColliderForStance(dt);
 
         bool grounded = CheckGrounded(allowSlopeSnap: true);
         jumpedThisFrame = false;
 
-        Vector3 moveInput = keyboard != null ? ReadMoveInput(keyboard) : Vector3.zero;
+        Vector2 rawMove = GameInput.Move;
+        Vector3 moveInput = new Vector3(rawMove.x, 0f, rawMove.y);
         Vector3 moveDirection = ToCameraRelativeDirection(moveInput);
         bool moving = moveDirection.sqrMagnitude > 0.01f;
 
-        bool shiftHeld = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
+        bool shiftHeld = GameInput.SprintHeld;
         IsSprinting = currentStance == StanceMode.Standing && moving && shiftHeld;
 
         bool aimStrafeMode = !IsSprinting &&
@@ -177,32 +177,29 @@ public class HumanController : MonoBehaviour
                              playerWeapons != null &&
                              playerWeapons.IsHoldingFirearm;
 
-        if (keyboard != null)
+        if (GameInput.JumpPressed)
         {
-            if (keyboard.spaceKey.wasPressedThisFrame)
+            if (currentStance == StanceMode.Prone || currentStance == StanceMode.Crouching)
             {
-                if (currentStance == StanceMode.Prone || currentStance == StanceMode.Crouching)
+                if (CanStandUp())
                 {
-                    if (CanStandUp())
-                    {
-                        currentStance = StanceMode.Standing;
-                    }
-                }
-                else if (currentStance == StanceMode.Standing && grounded)
-                {
-                    StartJump();
-                    grounded = false;
+                    currentStance = StanceMode.Standing;
                 }
             }
-
-            if (keyboard.tKey.wasPressedThisFrame && currentStance != StanceMode.Prone && currentStance != StanceMode.Swimming)
+            else if (currentStance == StanceMode.Standing && grounded)
             {
-                animator.SetTrigger(TalkHash);
+                StartJump();
+                grounded = false;
             }
         }
 
-        if (mouse != null &&
-            mouse.leftButton.wasPressedThisFrame &&
+        if (GameInput.TalkPressed && currentStance != StanceMode.Prone && currentStance != StanceMode.Swimming)
+        {
+            animator.SetTrigger(TalkHash);
+        }
+
+        if (GameInput.FirePressed &&
+            Cursor.lockState == CursorLockMode.Locked &&
             currentStance != StanceMode.Swimming &&
             currentStance != StanceMode.Prone &&
             (playerWeapons == null || !playerWeapons.IsHoldingFirearm))
@@ -216,7 +213,7 @@ public class HumanController : MonoBehaviour
         if (moving)
         {
             moveDirection.Normalize();
-            targetSpeed = GetSpeedForStance(keyboard);
+            targetSpeed = GetSpeedForStance();
             worldVelocity = moveDirection * targetSpeed;
         }
 
@@ -240,7 +237,7 @@ public class HumanController : MonoBehaviour
 
         if (currentStance == StanceMode.Swimming)
         {
-            UpdateSwimMotion(keyboard, worldVelocity, targetSpeed, dt);
+            UpdateSwimMotion(worldVelocity, targetSpeed, dt);
             grounded = false;
             airborneTime = 0f;
         }
@@ -298,7 +295,7 @@ public class HumanController : MonoBehaviour
         animator.SetFloat(MoveZHash, animLocalVel.z, speedDampTime, dt);
     }
 
-    private void UpdateWaterAndStance(Keyboard keyboard, float dt)
+    private void UpdateWaterAndStance(float dt)
     {
         bool inDeepWater = FloodedGroundsBackground.IsDeepWaterAt(transform.position, out float waterSurfaceY);
         bool inAnyWater = FloodedGroundsBackground.IsInWater(transform.position, out float shallowSurfaceY, out float waterDepth);
@@ -333,30 +330,24 @@ public class HumanController : MonoBehaviour
             }
         }
 
-        if (keyboard != null && currentStance != StanceMode.Swimming && !blockLowStanceInWater)
+        if (currentStance != StanceMode.Swimming && !blockLowStanceInWater)
         {
-            if (keyboard.cKey.wasPressedThisFrame)
+            if (GameInput.CrouchPressed)
             {
                 if (currentStance == StanceMode.Crouching)
                 {
-                    if (CanStandUp())
-                    {
-                        currentStance = StanceMode.Standing;
-                    }
+                    if (CanStandUp()) currentStance = StanceMode.Standing;
                 }
                 else
                 {
                     currentStance = StanceMode.Crouching;
                 }
             }
-            else if (keyboard.xKey.wasPressedThisFrame)
+            else if (GameInput.PronePressed)
             {
                 if (currentStance == StanceMode.Prone)
                 {
-                    if (CanStandUp())
-                    {
-                        currentStance = StanceMode.Standing;
-                    }
+                    if (CanStandUp()) currentStance = StanceMode.Standing;
                 }
                 else
                 {
@@ -374,7 +365,7 @@ public class HumanController : MonoBehaviour
         proneBellyBlend = Mathf.MoveTowards(proneBellyBlend, wantsBelly ? 1f : 0f, 6f * dt);
     }
 
-    private void UpdateSwimMotion(Keyboard keyboard, Vector3 worldVelocity, float targetSpeed, float dt)
+    private void UpdateSwimMotion(Vector3 worldVelocity, float targetSpeed, float dt)
     {
         if (FloodedGroundsBackground.TryGetWaterSurfaceAt(transform.position, out float waterSurfaceY))
         {
@@ -387,7 +378,7 @@ public class HumanController : MonoBehaviour
 
         // Surface swimming only: player stays on top of the water and cannot dive underneath.
         float targetY = activeWaterSurfaceY - 0.84f;
-        if (keyboard != null && keyboard.spaceKey.isPressed)
+        if (GameInput.JumpHeld)
         {
             targetY = activeWaterSurfaceY - 0.66f;
         }
@@ -472,9 +463,15 @@ public class HumanController : MonoBehaviour
         };
         float targetRadius = currentStance == StanceMode.Prone ? 0.26f : 0.30f;
 
+        float targetStep = currentStance == StanceMode.Standing ? 0.3f : 0.18f;
         float h = Mathf.MoveTowards(controller.height, targetHeight, 4.5f * dt);
         float r = Mathf.MoveTowards(controller.radius, targetRadius, 1.5f * dt);
-        ApplyControllerDimensions(h, r);
+        if (Mathf.Abs(controller.height - h) > 0.001f ||
+            Mathf.Abs(controller.radius - r) > 0.001f ||
+            Mathf.Abs(controller.stepOffset - targetStep) > 0.001f)
+        {
+            ApplyControllerDimensions(h, r);
+        }
     }
 
     private void ApplyControllerDimensions(float height, float radius)
@@ -489,7 +486,7 @@ public class HumanController : MonoBehaviour
     private bool CanStandUp()
     {
         Vector3 origin = transform.position + Vector3.up * controller.height;
-        return !Physics.SphereCast(origin, 0.25f, Vector3.up, out _, 0.65f, ~0, QueryTriggerInteraction.Ignore);
+        return !Physics.SphereCast(origin, 0.25f, Vector3.up, out _, 0.65f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
     }
 
     private void OnAnimatorIK(int layerIndex)
@@ -811,7 +808,7 @@ public class HumanController : MonoBehaviour
 
         float probeDistance = allowSlopeSnap ? 0.28f : 0.18f;
         Vector3 probeOrigin = transform.position + Vector3.up * (controller.radius + 0.05f);
-        if (Physics.SphereCast(probeOrigin, controller.radius * 0.9f, Vector3.down, out RaycastHit hit, probeDistance, ~0, QueryTriggerInteraction.Ignore))
+        if (Physics.SphereCast(probeOrigin, controller.radius * 0.9f, Vector3.down, out RaycastHit hit, probeDistance, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore))
         {
             return !allowSlopeSnap || hit.normal.y > 0.55f;
         }
@@ -821,25 +818,21 @@ public class HumanController : MonoBehaviour
 
     private bool HasGroundBelow()
     {
-        return Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, 5f, ~0, QueryTriggerInteraction.Ignore);
+        return Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, 5f, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
     }
 
-    private static Vector3 ReadMoveInput(Keyboard keyboard)
+    private Camera GetMainCamera()
     {
-        float x = 0f;
-        float z = 0f;
-
-        if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) x -= 1f;
-        if (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) x += 1f;
-        if (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) z -= 1f;
-        if (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed) z += 1f;
-
-        return new Vector3(x, 0f, z);
+        if (cachedMainCam == null || !cachedMainCam.isActiveAndEnabled)
+        {
+            cachedMainCam = Camera.main;
+        }
+        return cachedMainCam;
     }
 
-    private static Vector3 GetCameraFlatForward()
+    private Vector3 GetCameraFlatForward()
     {
-        Camera cam = Camera.main;
+        Camera cam = GetMainCamera();
         if (cam == null)
         {
             return Vector3.forward;
@@ -850,14 +843,14 @@ public class HumanController : MonoBehaviour
         return forward.sqrMagnitude > 0.001f ? forward.normalized : Vector3.forward;
     }
 
-    private static Vector3 ToCameraRelativeDirection(Vector3 input)
+    private Vector3 ToCameraRelativeDirection(Vector3 input)
     {
         if (input.sqrMagnitude < 0.001f)
         {
             return Vector3.zero;
         }
 
-        Camera cam = Camera.main;
+        Camera cam = GetMainCamera();
         if (cam == null)
         {
             return input;
@@ -878,10 +871,10 @@ public class HumanController : MonoBehaviour
         return forward * input.z + right * input.x;
     }
 
-    private float GetSpeedForStance(Keyboard keyboard)
+    private float GetSpeedForStance()
     {
-        bool shift = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
-        bool ctrl = keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
+        bool shift = GameInput.SprintHeld;
+        bool ctrl = GameInput.RunModifierHeld;
 
         return currentStance switch
         {

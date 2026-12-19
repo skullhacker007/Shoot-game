@@ -5,12 +5,11 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// A weapon pickup. Pressing the interact key (E) equips the weapon on the interacting character.
-/// Placement and hover motion come from WorldPickup.
+/// A weapon pickup. Pressing the interact key (E) equips the weapon or adds ammo if already carried.
 /// </summary>
 public class WeaponPickup : WorldPickup
 {
-    public const string ResourceFolder = "Weapons/";
+    public const string ResourceFolder = GameConstants.WeaponsResourceFolder;
 
     private static readonly Dictionary<string, GameObject> PreloadedWeaponPrefabs = new Dictionary<string, GameObject>();
 
@@ -92,7 +91,7 @@ public class WeaponPickup : WorldPickup
     }
 
     [SerializeField] private string weaponName;
-    [SerializeField] private int ammoCount = PlayerWeapons.DefaultStartingAmmo;
+    [SerializeField] private int ammoCount = WeaponCatalog.DefaultStartingAmmo;
 
     public string WeaponName => weaponName;
     public int AmmoCount => ammoCount;
@@ -114,8 +113,7 @@ public class WeaponPickup : WorldPickup
         InitializeHover();
     }
 
-    /// <summary>Creates an interactable weapon pickup at the given world surface position.</summary>
-    public static WeaponPickup Create(string weaponName, Vector3 surfacePosition, int ammoCount = PlayerWeapons.DefaultStartingAmmo)
+    public static WeaponPickup Create(string weaponName, Vector3 surfacePosition, int ammoCount = WeaponCatalog.DefaultStartingAmmo)
     {
         GameObject prefab = GetWeaponPrefab(weaponName);
         if (prefab == null)
@@ -126,7 +124,7 @@ public class WeaponPickup : WorldPickup
 
         GameObject pickupObject = Instantiate(prefab, surfacePosition + Vector3.up * 0.4f, Quaternion.identity);
         pickupObject.name = weaponName + " (pickup)";
-        pickupObject.transform.localScale = Vector3.one * PlayerWeapons.GetDisplayScale(weaponName);
+        pickupObject.transform.localScale = Vector3.one * WeaponCatalog.GetDisplayScale(weaponName);
 
         foreach (Renderer renderer in pickupObject.GetComponentsInChildren<Renderer>(true))
         {
@@ -148,7 +146,7 @@ public class WeaponPickup : WorldPickup
         return pickup;
     }
 
-    public void Configure(string newWeaponName, int newAmmoCount = PlayerWeapons.DefaultStartingAmmo)
+    public void Configure(string newWeaponName, int newAmmoCount = WeaponCatalog.DefaultStartingAmmo)
     {
         weaponName = newWeaponName;
         ammoCount = Mathf.Max(0, newAmmoCount);

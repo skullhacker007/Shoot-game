@@ -22,8 +22,8 @@ public class StartupMenuController : MonoBehaviour
         Loading = 2,
     }
 
-    private const string PosterResourcePath = "UI/ZombieHunterPoster";
-    private const string BackdropResourcePath = "UI/ZombieHunterBackdrop";
+    private const string PosterResourcePath = GameConstants.PosterResourcePath;
+    private const string BackdropResourcePath = GameConstants.BackdropResourcePath;
     private const float PageTransitionDuration = 0.28f;
 
     private static readonly string[] SurvivalFieldTips =
@@ -99,6 +99,7 @@ public class StartupMenuController : MonoBehaviour
     private int tipIndex;
     private bool launchTriggered;
     private bool nameWarningActive;
+    private Vector2 lastCanvasSize = new Vector2(-1f, -1f);
 
     public StartupPage CurrentPage => currentPage;
     public float DisplayedLoadingProgress => displayedLoadingProgress;
@@ -289,13 +290,18 @@ public class StartupMenuController : MonoBehaviour
             loadingArtRect.localScale = new Vector3(scale, scale, 1f);
         }
 
-        // Responsive clamp for Page 2 container on narrow or low-height viewports
+        // Recompute responsive clamp for Page 2 only when viewport size changes.
         if (modeSelectPanelRect != null && canvasRect != null)
         {
-            float availW = Mathf.Max(320f, canvasRect.rect.width - 72f);
-            float availH = Mathf.Max(320f, canvasRect.rect.height - 56f);
-            float fitScale = Mathf.Min(1f, Mathf.Min(availW / 1140f, availH / 740f));
-            modeSelectPanelRect.localScale = new Vector3(fitScale, fitScale, 1f);
+            Vector2 size = canvasRect.rect.size;
+            if ((size - lastCanvasSize).sqrMagnitude > 0.25f)
+            {
+                lastCanvasSize = size;
+                float availW = Mathf.Max(320f, size.x - 72f);
+                float availH = Mathf.Max(320f, size.y - 56f);
+                float fitScale = Mathf.Min(1f, Mathf.Min(availW / 1140f, availH / 740f));
+                modeSelectPanelRect.localScale = new Vector3(fitScale, fitScale, 1f);
+            }
         }
 
         // Smooth loading bar & reticle animation on Page 3

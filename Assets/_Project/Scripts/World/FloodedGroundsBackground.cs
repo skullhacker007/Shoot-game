@@ -1,20 +1,20 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Loads Flooded Grounds (Scene_A) additively as the playable world background,
-/// strips legacy FPS/camera/blocker/duplicate-light components, upgrades water & top-only grass wind shaders,
-/// ensures wood floors & porches have solid colliders, distributes weapons across buildings and open ground,
-/// and exposes building/ground/water spatial queries for player and zombie AI.
+/// Loads Flooded Grounds (Scene_A) additively, strips legacy FPS/camera/blocker/duplicate-light
+/// components via assembly-safe type lookup, upgrades materials via WorldMaterialUpgrader,
+/// ensures walkable floor colliders, distributes pickups, and exposes fast spatial queries.
 /// </summary>
 public class FloodedGroundsBackground : MonoBehaviour
 {
-    public const string ScenePath = "Assets/Flooded_Grounds/Scenes/Scene_A.unity";
-    private const string SceneName = "Scene_A";
+    public const string ScenePath = GameConstants.FloodedGroundsScenePath;
+    private const string SceneName = GameConstants.FloodedGroundsSceneName;
 
     private struct WaterSurfaceInfo
     {
@@ -28,7 +28,7 @@ public class FloodedGroundsBackground : MonoBehaviour
     private static readonly List<Vector3> GroundLevelBuildingSpots = new List<Vector3>();
     private static readonly List<Vector3> OpenGroundSpots = new List<Vector3>();
     private static readonly List<Material> WarmupMaterials = new List<Material>();
-    private static readonly RaycastHit[] ProbeBuffer = new RaycastHit[12];
+    private static readonly RaycastHit[] ProbeBuffer = new RaycastHit[32];
 
     private static readonly string[] BuildingTokens =
     {
@@ -61,12 +61,14 @@ public class FloodedGroundsBackground : MonoBehaviour
         WarmupMaterials.Clear();
     }
 
-    public static IReadOnlyList<Material> GetWarmupMaterials() => WarmupMaterials;
+    private void OnDestroy()
+    {
+        WorldMaterialUpgrader.ReleaseCreatedMaterials();
+    }
 
-    /// <summary>Returns cached walkable building positions across Scene_A for map/navigation overlays.</summary>
+    public static IReadOnlyList<Material> GetWarmupMaterials() => WarmupMaterials;
     public static IReadOnlyList<Vector3> GetBuildingSpots() => BuildingSpots;
 
-    /// <summary>Returns the world-space XZ origin and total size of the active terrain, if loaded.</summary>
     public static bool TryGetTerrainBounds(out Vector3 origin, out Vector3 size)
     {
         Terrain terrain = Terrain.activeTerrain;
@@ -102,6 +104,7 @@ public class FloodedGroundsBackground : MonoBehaviour
         GroundLevelBuildingSpots.Clear();
         OpenGroundSpots.Clear();
         WarmupMaterials.Clear();
+        WorldMaterialUpgrader.ReleaseCreatedMaterials();
 
         Scene existing = SceneManager.GetSceneByName(SceneName);
         if (!existing.IsValid())
@@ -141,6 +144,7 @@ public class FloodedGroundsBackground : MonoBehaviour
     {
         Vector3 spawnOrigin = new Vector3(115f, 20f, 115f);
         GameObject[] roots = scene.GetRootGameObjects();
+        List<MonoBehaviour> behavioursBuffer = new List<MonoBehaviour>(64);
 
         for (int i = 0; i < roots.Length; i++)
         {
@@ -162,31 +166,33 @@ public class FloodedGroundsBackground : MonoBehaviour
                 Destroy(cam.gameObject);
             }
 
-            CharController_Motor motor = root.GetComponentInChildren<CharController_Motor>(true);
-            if (motor != null)
+            behavioursBuffer.Clear();
+            root.GetComponentsInChildren(true, behavioursBuffer);
+            for (int b = 0; b < behavioursBuffer.Count; b++)
             {
-                spawnOrigin = motor.transform.position;
-                Destroy(motor.gameObject);
-                continue;
+                MonoBehaviour mb = behavioursBuffer[b];
+                if (mb == null) continue;
+                string typeName = mb.GetType().Name;
+                if (typeName == "CharController_Motor")
+                {
+                    spawnOrigin = mb.transform.position;
+                    Destroy(mb.gameObject);
+                }
+                else if (typeName == "FPSDisplay" || typeName == "PostProcessingBehaviour")
+                {
+                    Destroy(mb);
+                }
+                else if (typeName == "DisableRenderer")
+                {
+                    Destroy(mb.gameObject);
+                }
+                else if (typeName == "EventSystem")
+                {
+                    mb.enabled = false;
+                    Destroy(mb.gameObject);
+                }
             }
 
-            foreach (FPSDisplay fps in root.GetComponentsInChildren<FPSDisplay>(true))
-            {
-                Destroy(fps);
-            }
-
-            foreach (UnityEngine.PostProcessing.PostProcessingBehaviour pp in root.GetComponentsInChildren<UnityEngine.PostProcessing.PostProcessingBehaviour>(true))
-            {
-                Destroy(pp);
-            }
-
-            // Remove Flooded Grounds invisible boundary blocker cubes so the player can travel freely.
-            foreach (DisableRenderer blocker in root.GetComponentsInChildren<DisableRenderer>(true))
-            {
-                Destroy(blocker.gameObject);
-            }
-
-            // Disable duplicate directional lights in Scene_A; SampleScene provides the single directional light.
             foreach (Light light in root.GetComponentsInChildren<Light>(true))
             {
                 if (light.type == LightType.Directional)
@@ -253,7 +259,7 @@ public class FloodedGroundsBackground : MonoBehaviour
 
                 if (urpTerrain != null && (terrain.materialTemplate == null || terrain.materialTemplate.shader != urpTerrain))
                 {
-                    terrain.materialTemplate = new Material(urpTerrain);
+                    terrain.materialTemplate = WorldMaterialUpgrader.CreateTerrainMaterial(urpTerrain);
                 }
 
                 if (terrain.materialTemplate != null && terrain.materialTemplate.HasProperty("_Smoothness"))
@@ -272,10 +278,10 @@ public class FloodedGroundsBackground : MonoBehaviour
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
 
-                if (IsWaterObject(renderer))
+                if (WorldMaterialUpgrader.IsWaterObject(renderer))
                 {
                     RegisterWaterSurface(renderer);
-                    sharedWaterMat ??= BuildRealisticWaterMaterial(renderer.sharedMaterial, realisticWaterShader);
+                    sharedWaterMat ??= WorldMaterialUpgrader.BuildRealisticWaterMaterial(renderer.sharedMaterial, realisticWaterShader);
                     if (sharedWaterMat != null)
                     {
                         Material[] waterMats = renderer.sharedMaterials;
@@ -304,11 +310,11 @@ public class FloodedGroundsBackground : MonoBehaviour
                         continue;
                     }
 
-                    if (grassTopWindShader != null && IsGrassMaterial(renderer.gameObject.name, mat.name))
+                    if (grassTopWindShader != null && WorldMaterialUpgrader.IsGrassMaterial(renderer.gameObject.name, mat.name))
                     {
                         if (!materialCache.TryGetValue(mat, out Material windGrass))
                         {
-                            windGrass = BuildTopWindGrassMaterial(mat, grassTopWindShader);
+                            windGrass = WorldMaterialUpgrader.BuildTopWindGrassMaterial(mat, grassTopWindShader);
                             materialCache[mat] = windGrass;
                         }
                         mats[m] = windGrass;
@@ -341,7 +347,7 @@ public class FloodedGroundsBackground : MonoBehaviour
 
                     if (!materialCache.TryGetValue(mat, out Material converted))
                     {
-                        converted = ConvertStandardToUrp(mat, urpLit);
+                        converted = WorldMaterialUpgrader.ConvertStandardToUrp(mat, urpLit);
                         materialCache[mat] = converted;
                     }
 
@@ -401,7 +407,6 @@ public class FloodedGroundsBackground : MonoBehaviour
         bool hasNegativeScale = lossy.x <= 0f || lossy.y <= 0f || lossy.z <= 0f;
         bool isCombinedMesh = sharedMesh.name.IndexOf("Combined", System.StringComparison.OrdinalIgnoreCase) >= 0;
 
-        // Guarantee wood paths, porches, and decks have solid collision without BoxCollider scale/combined-mesh warnings.
         if (!hasNegativeScale && !isCombinedMesh)
         {
             renderer.gameObject.AddComponent<BoxCollider>();
@@ -413,30 +418,9 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
     }
 
-    private static bool IsWaterObject(Renderer renderer)
-    {
-        string objName = renderer.gameObject.name;
-        if (objName.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        Material[] mats = renderer.sharedMaterials;
-        for (int i = 0; i < mats.Length; i++)
-        {
-            if (mats[i] != null && mats[i].name.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private static void RegisterWaterSurface(Renderer renderer)
     {
-        WaterFloat waterFloat = renderer.GetComponent<WaterFloat>();
-        float surfaceY = waterFloat != null ? waterFloat.WaterHeight : renderer.bounds.max.y;
+        float surfaceY = ReadWaterHeightComponent(renderer.gameObject, renderer.bounds.max.y);
         float area = renderer.bounds.size.x * renderer.bounds.size.z;
 
         if (!HasWater || area >= largestWaterArea)
@@ -458,128 +442,21 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
     }
 
-    private static Material BuildRealisticWaterMaterial(Material sourceMat, Shader waterShader)
+    private static float ReadWaterHeightComponent(GameObject go, float fallbackY)
     {
-        if (waterShader == null)
+        Component waterFloat = go.GetComponent("WaterFloat");
+        if (waterFloat == null)
         {
-            return sourceMat;
+            return fallbackY;
         }
 
-        Material mat = new Material(waterShader) { name = "FloodedWater_URP" };
-        if (sourceMat != null)
+        FieldInfo field = waterFloat.GetType().GetField("WaterHeight", BindingFlags.Instance | BindingFlags.Public);
+        if (field != null && field.FieldType == typeof(float))
         {
-            if (sourceMat.HasProperty("_BumpMap") && sourceMat.GetTexture("_BumpMap") != null)
-            {
-                mat.SetTexture("_BumpMap", sourceMat.GetTexture("_BumpMap"));
-            }
-            if (sourceMat.HasProperty("_BumpMap2") && sourceMat.GetTexture("_BumpMap2") != null)
-            {
-                mat.SetTexture("_BumpMap2", sourceMat.GetTexture("_BumpMap2"));
-            }
-            else if (sourceMat.HasProperty("_BumpMap") && sourceMat.GetTexture("_BumpMap") != null)
-            {
-                mat.SetTexture("_BumpMap2", sourceMat.GetTexture("_BumpMap"));
-            }
+            return (float)field.GetValue(waterFloat);
         }
 
-        return mat;
-    }
-
-    private static bool IsGrassMaterial(string objectName, string materialName)
-    {
-        return materialName.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-               objectName.IndexOf("Grass", System.StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    private static Material BuildTopWindGrassMaterial(Material sourceMat, Shader grassShader)
-    {
-        Material windMat = new Material(grassShader)
-        {
-            name = sourceMat.name + "_TopWindURP",
-            enableInstancing = true
-        };
-
-        Texture baseTex = sourceMat.HasProperty("_BaseMap") ? sourceMat.GetTexture("_BaseMap") : null;
-        if (baseTex == null && sourceMat.HasProperty("_MainTex"))
-        {
-            baseTex = sourceMat.GetTexture("_MainTex");
-        }
-        if (baseTex != null)
-        {
-            windMat.SetTexture("_BaseMap", baseTex);
-        }
-
-        Color tint = sourceMat.HasProperty("_BaseColor")
-            ? sourceMat.GetColor("_BaseColor")
-            : (sourceMat.HasProperty("_Color") ? sourceMat.GetColor("_Color") : Color.white);
-        tint = Color.Lerp(tint, new Color(0.66f, 0.79f, 0.52f, 1f), 0.35f);
-        windMat.SetColor("_BaseColor", tint);
-
-        float cutoff = sourceMat.HasProperty("_Cutoff") ? sourceMat.GetFloat("_Cutoff") : 0.45f;
-        windMat.SetFloat("_Cutoff", Mathf.Clamp(cutoff, 0.25f, 0.65f));
-        return windMat;
-    }
-
-    private static Material ConvertStandardToUrp(Material mat, Shader urpLit)
-    {
-        Material converted = new Material(urpLit)
-        {
-            name = mat.name + "_URP",
-            enableInstancing = true
-        };
-
-        if (mat.HasProperty("_MainTex"))
-        {
-            converted.SetTexture("_BaseMap", mat.GetTexture("_MainTex"));
-            converted.SetTextureScale("_BaseMap", mat.GetTextureScale("_MainTex"));
-            converted.SetTextureOffset("_BaseMap", mat.GetTextureOffset("_MainTex"));
-        }
-        if (mat.HasProperty("_BumpMap"))
-        {
-            Texture bump = mat.GetTexture("_BumpMap");
-            if (bump != null)
-            {
-                converted.SetTexture("_BumpMap", bump);
-                converted.EnableKeyword("_NORMALMAP");
-            }
-        }
-        if (mat.HasProperty("_Color"))
-        {
-            converted.SetColor("_BaseColor", mat.GetColor("_Color"));
-        }
-
-        float mode = mat.HasProperty("_Mode") ? mat.GetFloat("_Mode") : 0f;
-        bool isCutout = Mathf.Approximately(mode, 1f) || mat.IsKeywordEnabled("_ALPHATEST_ON");
-        bool isTransparent = mode >= 1.5f;
-
-        if (isTransparent)
-        {
-            converted.SetFloat("_Surface", 1f);
-            converted.SetFloat("_Blend", 0f);
-            converted.SetFloat("_AlphaClip", 0f);
-            converted.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            converted.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            converted.SetFloat("_ZWrite", 0f);
-            converted.DisableKeyword("_ALPHATEST_ON");
-            converted.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            converted.SetOverrideTag("RenderType", "Transparent");
-            converted.renderQueue = (int)RenderQueue.Transparent;
-        }
-        else if (isCutout && mat.HasProperty("_Cutoff"))
-        {
-            converted.SetFloat("_AlphaClip", 1f);
-            converted.SetFloat("_Cutoff", mat.GetFloat("_Cutoff"));
-            converted.EnableKeyword("_ALPHATEST_ON");
-            converted.SetOverrideTag("RenderType", "TransparentCutout");
-            converted.renderQueue = (int)RenderQueue.AlphaTest;
-        }
-        else
-        {
-            converted.SetFloat("_AlphaClip", 0f);
-            converted.DisableKeyword("_ALPHATEST_ON");
-        }
-
-        return converted;
+        return fallbackY;
     }
 
     private static IEnumerator ApplyEnvironmentSpawnCoroutine(Scene scene, Vector3 rawOrigin, float frameBudgetMs)
@@ -595,10 +472,7 @@ public class FloodedGroundsBackground : MonoBehaviour
         GameObject player = CharacterSpawner.SpawnedCharacter;
         if (player != null)
         {
-            CharacterController cc = player.GetComponent<CharacterController>();
-            if (cc != null) cc.enabled = false;
-            player.transform.position = groundedOrigin;
-            if (cc != null) cc.enabled = true;
+            PlayerControls.Teleport(player, groundedOrigin, player.transform.rotation);
             UnityEngine.Debug.Log($"FloodedGroundsBackground: player placed at start point {groundedOrigin}.");
 
             Health playerHealth = player.GetComponent<Health>();
@@ -658,7 +532,6 @@ public class FloodedGroundsBackground : MonoBehaviour
                     continue;
                 }
 
-                // Sample center + 2 interior offsets directly against THIS collider so ceilings above never hide interior wood floors.
                 Vector3[] candidates =
                 {
                     new Vector3(b.center.x, b.max.y + 0.5f, b.center.z),
@@ -669,41 +542,23 @@ public class FloodedGroundsBackground : MonoBehaviour
                 for (int k = 0; k < candidates.Length; k++)
                 {
                     Ray ray = new Ray(candidates[k], Vector3.down);
-                    if (!col.Raycast(ray, out RaycastHit hit, b.size.y + 1.5f))
-                    {
-                        continue;
-                    }
-
-                    if (hit.normal.y < 0.78f || (HasWater && hit.point.y < WaterLevelY + 0.35f))
-                    {
-                        continue;
-                    }
+                    if (!col.Raycast(ray, out RaycastHit hit, b.size.y + 1.5f)) continue;
+                    if (hit.normal.y < 0.78f || (HasWater && hit.point.y < WaterLevelY + 0.35f)) continue;
 
                     float terrainY = SampleTerrainHeightOnly(hit.point);
-                    if (hit.point.y - terrainY > 8.5f)
+                    if (hit.point.y - terrainY > 8.5f) continue;
+
+                    if (Physics.Raycast(hit.point + Vector3.up * 0.25f, Vector3.up, 1.35f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
                     {
                         continue;
                     }
 
-                    if (Physics.Raycast(hit.point + Vector3.up * 0.25f, Vector3.up, 1.35f, ~0, QueryTriggerInteraction.Ignore))
-                    {
-                        continue;
-                    }
-
-                    // Ensure we stay above any underlying renderer bounds of thin planks.
                     Renderer colRenderer = col.GetComponent<Renderer>();
                     float surfaceY = colRenderer != null ? Mathf.Max(hit.point.y, colRenderer.bounds.max.y - 0.04f) : hit.point.y;
                     Vector3 spot = new Vector3(hit.point.x, surfaceY, hit.point.z);
 
-                    bool isPreferredWoodFloor = ContainsAny(name, WalkableSurfaceTokens);
-                    if (isPreferredWoodFloor)
-                    {
-                        prioritizedBuildingSpots.Add(spot);
-                    }
-                    else
-                    {
-                        BuildingSpots.Add(spot);
-                    }
+                    if (ContainsAny(name, WalkableSurfaceTokens)) prioritizedBuildingSpots.Add(spot);
+                    else BuildingSpots.Add(spot);
                     break;
                 }
 
@@ -718,7 +573,6 @@ public class FloodedGroundsBackground : MonoBehaviour
         prioritizedBuildingSpots.Sort((a, b) => (a - playerOrigin).sqrMagnitude.CompareTo((b - playerOrigin).sqrMagnitude));
         BuildingSpots.Sort((a, b) => (a - playerOrigin).sqrMagnitude.CompareTo((b - playerOrigin).sqrMagnitude));
 
-        // Combine wood/floor spots first with general building spots, keeping clean >= 7m separation.
         List<Vector3> combined = new List<Vector3>(prioritizedBuildingSpots.Count + BuildingSpots.Count);
         FilterSpacedSpots(prioritizedBuildingSpots, combined, 7f);
         FilterSpacedSpots(BuildingSpots, combined, 8f);
@@ -742,11 +596,7 @@ public class FloodedGroundsBackground : MonoBehaviour
                     break;
                 }
             }
-
-            if (!tooClose)
-            {
-                dest.Add(source[i]);
-            }
+            if (!tooClose) dest.Add(source[i]);
         }
     }
 
@@ -781,13 +631,11 @@ public class FloodedGroundsBackground : MonoBehaviour
             {
                 Vector3 candidate = new Vector3(x + UnityEngine.Random.Range(-6f, 6f), 0f, z + UnityEngine.Random.Range(-6f, 6f));
                 float terrainY = SampleTerrainHeightOnly(candidate);
-                if (HasWater && terrainY < WaterLevelY + 0.45f)
-                {
-                    continue;
-                }
+                if (HasWater && terrainY < WaterLevelY + 0.45f) continue;
 
                 Vector3 surface = SampleSurfaceBelow(new Vector3(candidate.x, terrainY + 2.5f, candidate.z));
-                if (Mathf.Abs(surface.y - terrainY) < 1.2f && !Physics.CheckSphere(surface + Vector3.up * 0.9f, 0.45f, ~0, QueryTriggerInteraction.Ignore))
+                if (Mathf.Abs(surface.y - terrainY) < 1.2f &&
+                    !Physics.CheckSphere(surface + Vector3.up * 0.9f, 0.45f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
                 {
                     OpenGroundSpots.Add(surface);
                 }
@@ -800,7 +648,6 @@ public class FloodedGroundsBackground : MonoBehaviour
             }
         }
 
-        // Shuffle open ground spots so every region of the map gets coverage evenly.
         for (int i = OpenGroundSpots.Count - 1; i > 0; i--)
         {
             int swap = UnityEngine.Random.Range(0, i + 1);
@@ -813,8 +660,7 @@ public class FloodedGroundsBackground : MonoBehaviour
         for (int i = 0; i < BuildingSpots.Count; i++)
         {
             Vector3 s = BuildingSpots[i];
-            float tY = SampleTerrainHeightOnly(s);
-            if (s.y - tY <= 2.2f)
+            if (s.y - SampleTerrainHeightOnly(s) <= 2.2f)
             {
                 GroundLevelBuildingSpots.Add(s);
             }
@@ -824,13 +670,9 @@ public class FloodedGroundsBackground : MonoBehaviour
         PlaceMotorcycleOnOpenGround(fallbackOrigin);
 
         WeaponPickup[] pickups = FindObjectsByType<WeaponPickup>(FindObjectsSortMode.None);
-        if (pickups.Length == 0)
-        {
-            return;
-        }
+        if (pickups.Length == 0) return;
 
-        int bIdx = 0;
-        int oIdx = 0;
+        int bIdx = 0, oIdx = 0;
         int buildingShare = Mathf.CeilToInt(pickups.Length * 0.68f);
 
         for (int i = 0; i < pickups.Length; i++)
@@ -838,7 +680,6 @@ public class FloodedGroundsBackground : MonoBehaviour
             Vector3 surfaceSpot;
             if (i < buildingShare && BuildingSpots.Count > 0)
             {
-                // Stride across all distinct buildings throughout the scene instead of clustering only on nearby ones.
                 int pickIndex = BuildingSpots.Count > buildingShare
                     ? (bIdx * Mathf.Max(1, BuildingSpots.Count / buildingShare)) % BuildingSpots.Count
                     : bIdx % BuildingSpots.Count;
@@ -847,8 +688,7 @@ public class FloodedGroundsBackground : MonoBehaviour
             }
             else if (OpenGroundSpots.Count > 0)
             {
-                surfaceSpot = OpenGroundSpots[oIdx % OpenGroundSpots.Count];
-                oIdx++;
+                surfaceSpot = OpenGroundSpots[oIdx++ % OpenGroundSpots.Count];
             }
             else if (BuildingSpots.Count > 0)
             {
@@ -865,7 +705,6 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
     }
 
-    /// <summary>Places the single rideable motorcycle on open ground well away from the player's spawn.</summary>
     private static void PlaceMotorcycleOnOpenGround(Vector3 fallbackOrigin)
     {
         const float minDistance = 60f;
@@ -884,13 +723,11 @@ public class FloodedGroundsBackground : MonoBehaviour
         MotorcycleInteractable.Create(spot);
     }
 
-    /// <summary>Spreads syringe pickups over buildings and open ground, mirroring the weapon distribution.</summary>
     private static void PlaceSyringesThroughoutScene(Vector3 fallbackOrigin)
     {
         SyringePickup[] syringes = FindObjectsByType<SyringePickup>(FindObjectsSortMode.None);
         int buildingShare = Mathf.CeilToInt(syringes.Length * 0.68f);
-        int bIdx = 0;
-        int oIdx = 0;
+        int bIdx = 0, oIdx = 0;
 
         for (int i = 0; i < syringes.Length; i++)
         {
@@ -902,8 +739,7 @@ public class FloodedGroundsBackground : MonoBehaviour
             }
             else if (OpenGroundSpots.Count > 0)
             {
-                spot = OpenGroundSpots[oIdx % OpenGroundSpots.Count];
-                oIdx++;
+                spot = OpenGroundSpots[oIdx++ % OpenGroundSpots.Count];
             }
             else
             {
@@ -915,18 +751,11 @@ public class FloodedGroundsBackground : MonoBehaviour
     }
 
     public static bool TryFindBuildingSpotInBand(
-        Vector3 playerPos,
-        float minDist,
-        float maxDist,
-        System.Func<Vector3, bool> isValidSpot,
-        out Vector3 spot)
+        Vector3 playerPos, float minDist, float maxDist, System.Func<Vector3, bool> isValidSpot, out Vector3 spot)
     {
         spot = Vector3.zero;
         int count = GroundLevelBuildingSpots.Count;
-        if (count == 0)
-        {
-            return false;
-        }
+        if (count == 0) return false;
 
         float minSq = minDist * minDist;
         float maxSq = maxDist * maxDist;
@@ -938,16 +767,10 @@ public class FloodedGroundsBackground : MonoBehaviour
             Vector3 flat = candidate - playerPos;
             flat.y = 0f;
             float sq = flat.sqrMagnitude;
-            if (sq < minSq || sq > maxSq)
-            {
-                continue;
-            }
+            if (sq < minSq || sq > maxSq) continue;
 
             Vector3 snapped = SnapToExactGround(candidate);
-            if (HasWater && snapped.y < WaterLevelY + 0.45f)
-            {
-                continue;
-            }
+            if (HasWater && snapped.y < WaterLevelY + 0.45f) continue;
 
             if (isValidSpot == null || isValidSpot(snapped))
             {
@@ -966,12 +789,13 @@ public class FloodedGroundsBackground : MonoBehaviour
         float probeStartY = hasTerrain ? terrainY + 8f : candidateXZ.y + 80f;
         float probeDistance = hasTerrain ? 24f : 200f;
 
+        // EnvironmentMask excludes Player, Zombie, Pickup (weapons + syringes), Vehicle (motorcycle), and triggers.
         int hits = Physics.RaycastNonAlloc(
             new Vector3(candidateXZ.x, probeStartY, candidateXZ.z),
             Vector3.down,
             ProbeBuffer,
             probeDistance,
-            ~0,
+            GameLayers.EnvironmentMask,
             QueryTriggerInteraction.Ignore);
 
         float bestY = float.MinValue;
@@ -980,24 +804,8 @@ public class FloodedGroundsBackground : MonoBehaviour
         for (int i = 0; i < hits; i++)
         {
             RaycastHit hit = ProbeBuffer[i];
-            Collider col = hit.collider;
-            if (col == null ||
-                col.GetComponentInParent<HumanController>() != null ||
-                col.GetComponentInParent<ZombieAI>() != null ||
-                col.GetComponentInParent<WeaponPickup>() != null)
-            {
-                continue;
-            }
-
-            if (hit.normal.y < 0.72f)
-            {
-                continue;
-            }
-
-            if (hasTerrain && hit.point.y - terrainY > 3.5f)
-            {
-                continue;
-            }
+            if (hit.collider == null || hit.normal.y < 0.72f) continue;
+            if (hasTerrain && hit.point.y - terrainY > 3.5f) continue;
 
             if (hit.point.y > bestY)
             {
@@ -1013,7 +821,6 @@ public class FloodedGroundsBackground : MonoBehaviour
                 groundPos = Vector3.zero;
                 return false;
             }
-
             groundPos = new Vector3(candidateXZ.x, terrainY, candidateXZ.z);
         }
         else
@@ -1021,12 +828,9 @@ public class FloodedGroundsBackground : MonoBehaviour
             groundPos = new Vector3(candidateXZ.x, bestY, candidateXZ.z);
         }
 
-        if (HasWater && groundPos.y < WaterLevelY + 0.45f)
-        {
-            return false;
-        }
+        if (HasWater && groundPos.y < WaterLevelY + 0.45f) return false;
 
-        if (Physics.CheckSphere(groundPos + Vector3.up * 1.05f, 0.38f, ~0, QueryTriggerInteraction.Ignore))
+        if (Physics.CheckSphere(groundPos + Vector3.up * 1.05f, 0.38f, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore))
         {
             return false;
         }
@@ -1034,92 +838,10 @@ public class FloodedGroundsBackground : MonoBehaviour
         return true;
     }
 
-    public static Vector3 GetZombieSpawnPoint(int slotIndex, Vector3 avoidCenter, float minDistFromCenter = 12f)
-    {
-        float minDistSq = minDistFromCenter * minDistFromCenter;
-
-        // Place ~35% of zombies at grounded building entrances/porches/floors (<= 2.2m above terrain so none fall from high roofs)
-        if (slotIndex % 3 == 0 && GroundLevelBuildingSpots.Count > 0)
-        {
-            for (int probe = 0; probe < GroundLevelBuildingSpots.Count; probe++)
-            {
-                int idx = (slotIndex * 5 + probe) % GroundLevelBuildingSpots.Count;
-                Vector3 spot = GroundLevelBuildingSpots[idx];
-                if ((spot - avoidCenter).sqrMagnitude >= minDistSq)
-                {
-                    return SnapToExactGround(spot);
-                }
-            }
-        }
-
-        // Place ~65% across all empty open ground areas throughout the entire Flooded Grounds terrain.
-        if (OpenGroundSpots.Count > 0)
-        {
-            for (int probe = 0; probe < OpenGroundSpots.Count; probe++)
-            {
-                int idx = (slotIndex * 7 + probe) % OpenGroundSpots.Count;
-                Vector3 open = OpenGroundSpots[idx];
-                if ((open - avoidCenter).sqrMagnitude >= minDistSq)
-                {
-                    return SnapToExactGround(open);
-                }
-            }
-        }
-
-        int band = slotIndex % 3;
-        float minR = Mathf.Max(minDistFromCenter, band == 0 ? 14f : (band == 1 ? 35f : 68f));
-        float maxR = Mathf.Max(minR + 12f, band == 0 ? 32f : (band == 1 ? 65f : 135f));
-        if (TryFindDryGroundPoint(avoidCenter, minR, maxR, out Vector3 dryPos))
-        {
-            return SnapToExactGround(dryPos);
-        }
-
-        float angle = Mathf.Deg2Rad * (29f * slotIndex);
-        return SnapToExactGround(SampleGroundPosition(avoidCenter + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * Random.Range(minR, maxR)));
-    }
-
-    private static Vector3 SnapToExactGround(Vector3 candidate)
-    {
-        if (Physics.Raycast(new Vector3(candidate.x, candidate.y + 1.0f, candidate.z), Vector3.down, out RaycastHit hit, 4.0f, ~0, QueryTriggerInteraction.Ignore))
-        {
-            return hit.point;
-        }
-        return SampleGroundPosition(candidate);
-    }
-
-    private static bool ContainsAny(string source, string[] tokens)
-    {
-        for (int i = 0; i < tokens.Length; i++)
-        {
-            if (source.IndexOf(tokens[i], System.StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Vector3 SampleDrySpawnOrigin(Vector3 rawOrigin)
-    {
-        float terrainY = SampleTerrainHeightOnly(rawOrigin);
-        Vector3 probeStart = new Vector3(rawOrigin.x, Mathf.Max(rawOrigin.y, terrainY) + 1.5f, rawOrigin.z);
-        Vector3 direct = SampleSurfaceBelow(probeStart);
-        if (!HasWater || direct.y >= WaterLevelY + 0.45f)
-        {
-            return direct;
-        }
-
-        return TryFindDryGroundPoint(rawOrigin, 2f, 45f, out Vector3 dryPos) ? dryPos : direct;
-    }
-
-    /// <summary>Returns true if a water surface covers the given XZ point and outputs its surface elevation.</summary>
     public static bool TryGetWaterSurfaceAt(Vector3 worldPos, out float waterSurfaceY)
     {
         waterSurfaceY = WaterLevelY;
-        if (!HasWater)
-        {
-            return false;
-        }
+        if (!HasWater) return false;
 
         const float seamMargin = 0.35f;
         bool matched = false;
@@ -1145,7 +867,6 @@ public class FloodedGroundsBackground : MonoBehaviour
             return true;
         }
 
-        // Cover small gaps between water meshes when terrain itself sits below the main basin waterline.
         if (TryGetTerrainBounds(out Vector3 tOrigin, out Vector3 tSize) &&
             worldPos.x >= tOrigin.x && worldPos.x <= tOrigin.x + tSize.x &&
             worldPos.z >= tOrigin.z && worldPos.z <= tOrigin.z + tSize.z &&
@@ -1160,35 +881,22 @@ public class FloodedGroundsBackground : MonoBehaviour
 
     public static bool IsDeepWaterAt(Vector3 worldPos, out float waterSurfaceY)
     {
-        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY))
-        {
-            return false;
-        }
-
-        float groundBelow = SampleGroundBelowIgnoringCharacters(worldPos, 1.4f);
+        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY)) return false;
+        float groundBelow = SampleGroundBelowIgnoringActors(worldPos, 1.4f);
         return groundBelow < waterSurfaceY - 0.62f && worldPos.y <= waterSurfaceY + 0.30f;
     }
 
-    /// <summary>Returns true when standing or wading in water, along with water surface Y and depth below surface.</summary>
     public static bool IsInWater(Vector3 worldPos, out float waterSurfaceY, out float depth)
     {
         depth = 0f;
-        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY))
-        {
-            return false;
-        }
+        if (!TryGetWaterSurfaceAt(worldPos, out waterSurfaceY)) return false;
+        if (worldPos.y > waterSurfaceY + 0.35f) return false;
 
-        if (worldPos.y > waterSurfaceY + 0.35f)
-        {
-            return false;
-        }
-
-        float groundBelow = SampleGroundBelowIgnoringCharacters(worldPos, 1.4f);
+        float groundBelow = SampleGroundBelowIgnoringActors(worldPos, 1.4f);
         depth = waterSurfaceY - groundBelow;
         return depth > 0.05f;
     }
 
-    /// <summary>Returns the terrain height directly at worldPos XZ (ignoring characters and meshes).</summary>
     public static float SampleTerrainHeightAt(Vector3 worldPos) => SampleTerrainHeightOnly(worldPos);
 
     public static bool TryFindDryGroundPoint(Vector3 center, float minRadius, float maxRadius, out Vector3 dryPoint)
@@ -1200,10 +908,7 @@ public class FloodedGroundsBackground : MonoBehaviour
             Vector3 candidate = center + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
 
             float terrainY = SampleTerrainHeightOnly(candidate);
-            if (HasWater && terrainY < WaterLevelY + 0.45f)
-            {
-                continue;
-            }
+            if (HasWater && terrainY < WaterLevelY + 0.45f) continue;
 
             Vector3 surface = SampleSurfaceBelow(new Vector3(candidate.x, terrainY + 4f, candidate.z));
             if (Mathf.Abs(surface.y - terrainY) < 1.3f && (!HasWater || surface.y >= WaterLevelY + 0.45f))
@@ -1217,53 +922,46 @@ public class FloodedGroundsBackground : MonoBehaviour
         return !HasWater || dryPoint.y >= WaterLevelY + 0.4f;
     }
 
-    /// <summary>Samples the exact highest solid floor, wood deck, porch, or ground surface below probePos.</summary>
     public static Vector3 SampleSurfaceBelow(Vector3 probePos)
     {
-        int hits = Physics.RaycastNonAlloc(new Vector3(probePos.x, probePos.y + 1.25f, probePos.z), Vector3.down, ProbeBuffer, 40f, ~0, QueryTriggerInteraction.Ignore);
+        // EnvironmentMask ignores Player, Zombie, WeaponPickup, SyringePickup, and MotorcycleInteractable.
+        int hits = Physics.RaycastNonAlloc(
+            new Vector3(probePos.x, probePos.y + 1.25f, probePos.z),
+            Vector3.down,
+            ProbeBuffer,
+            40f,
+            GameLayers.EnvironmentMask,
+            QueryTriggerInteraction.Ignore);
+
         float bestY = float.MinValue;
         bool found = false;
 
         for (int i = 0; i < hits; i++)
         {
-            Collider col = ProbeBuffer[i].collider;
-            if (col == null ||
-                col.GetComponentInParent<HumanController>() != null ||
-                col.GetComponentInParent<ZombieAI>() != null ||
-                col.GetComponentInParent<WeaponPickup>() != null)
-            {
-                continue;
-            }
-
-            if (ProbeBuffer[i].normal.y >= 0.5f && ProbeBuffer[i].point.y > bestY)
+            if (ProbeBuffer[i].collider != null && ProbeBuffer[i].normal.y >= 0.5f && ProbeBuffer[i].point.y > bestY)
             {
                 bestY = ProbeBuffer[i].point.y;
                 found = true;
             }
         }
 
-        if (found)
-        {
-            return new Vector3(probePos.x, bestY, probePos.z);
-        }
-
-        return SampleGroundPosition(probePos);
+        return found ? new Vector3(probePos.x, bestY, probePos.z) : SampleGroundPosition(probePos);
     }
 
-    private static float SampleGroundBelowIgnoringCharacters(Vector3 pos, float probeUp)
+    private static float SampleGroundBelowIgnoringActors(Vector3 pos, float probeUp)
     {
-        int hits = Physics.RaycastNonAlloc(new Vector3(pos.x, pos.y + probeUp, pos.z), Vector3.down, ProbeBuffer, 80f, ~0, QueryTriggerInteraction.Ignore);
-        float bestY = SampleTerrainHeightOnly(pos);
+        int hits = Physics.RaycastNonAlloc(
+            new Vector3(pos.x, pos.y + probeUp, pos.z),
+            Vector3.down,
+            ProbeBuffer,
+            80f,
+            GameLayers.EnvironmentMask,
+            QueryTriggerInteraction.Ignore);
 
+        float bestY = SampleTerrainHeightOnly(pos);
         for (int i = 0; i < hits; i++)
         {
-            Collider col = ProbeBuffer[i].collider;
-            if (col == null || col.GetComponentInParent<HumanController>() != null || col.GetComponentInParent<ZombieAI>() != null)
-            {
-                continue;
-            }
-
-            if (ProbeBuffer[i].point.y > bestY)
+            if (ProbeBuffer[i].collider != null && ProbeBuffer[i].point.y > bestY)
             {
                 bestY = ProbeBuffer[i].point.y;
             }
@@ -1272,14 +970,27 @@ public class FloodedGroundsBackground : MonoBehaviour
         return bestY;
     }
 
+    private static Vector3 SnapToExactGround(Vector3 candidate)
+    {
+        if (Physics.Raycast(new Vector3(candidate.x, candidate.y + 1.0f, candidate.z), Vector3.down, out RaycastHit hit, 4.0f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+        {
+            return hit.point;
+        }
+        return SampleGroundPosition(candidate);
+    }
+
+    private static Vector3 SampleDrySpawnOrigin(Vector3 rawOrigin)
+    {
+        float terrainY = SampleTerrainHeightOnly(rawOrigin);
+        Vector3 direct = SampleSurfaceBelow(new Vector3(rawOrigin.x, Mathf.Max(rawOrigin.y, terrainY) + 1.5f, rawOrigin.z));
+        if (!HasWater || direct.y >= WaterLevelY + 0.45f) return direct;
+        return TryFindDryGroundPoint(rawOrigin, 2f, 45f, out Vector3 dryPos) ? dryPos : direct;
+    }
+
     private static float SampleTerrainHeightOnly(Vector3 position)
     {
         Terrain terrain = Terrain.activeTerrain;
-        if (terrain != null)
-        {
-            return terrain.SampleHeight(position) + terrain.transform.position.y;
-        }
-        return 0f;
+        return terrain != null ? terrain.SampleHeight(position) + terrain.transform.position.y : 0f;
     }
 
     public static Vector3 SampleGroundPosition(Vector3 position)
@@ -1287,15 +998,23 @@ public class FloodedGroundsBackground : MonoBehaviour
         Terrain terrain = Terrain.activeTerrain;
         if (terrain != null)
         {
-            float y = terrain.SampleHeight(position) + terrain.transform.position.y;
-            return new Vector3(position.x, y, position.z);
+            return new Vector3(position.x, terrain.SampleHeight(position) + terrain.transform.position.y, position.z);
         }
 
-        if (Physics.Raycast(new Vector3(position.x, position.y + 150f, position.z), Vector3.down, out RaycastHit hit, 400f, ~0, QueryTriggerInteraction.Ignore))
+        if (Physics.Raycast(new Vector3(position.x, position.y + 150f, position.z), Vector3.down, out RaycastHit hit, 400f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
         {
             return hit.point;
         }
 
         return new Vector3(position.x, 0f, position.z);
+    }
+
+    private static bool ContainsAny(string source, string[] tokens)
+    {
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            if (source.IndexOf(tokens[i], System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
     }
 }

@@ -1,34 +1,45 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Pooled, zero-allocation natural bullet projectile with swept raycast hit detection
-/// and pooled muzzle/impact sparks for lag-free full-auto firing.
+/// Pooled, zero-allocation bullet projectile with swept raycast hit detection,
+/// headshot multiplier detection, hitmarker notification, and pooled sparks.
 /// </summary>
 public class Bullet : MonoBehaviour
 {
     private const int InitialPoolSize = 32;
+    private const float HeadshotMultiplier = 2.0f;
 
     private static readonly Stack<Bullet> BulletPool = new Stack<Bullet>(InitialPoolSize);
     private static readonly Stack<GameObject> SparkPool = new Stack<GameObject>(16);
-    private static readonly RaycastHit[] RayHitBuffer = new RaycastHit[16];
+    private static readonly RaycastHit[] RayHitBuffer = new RaycastHit[32];
 
     private static Material sharedBulletMaterial;
     private static Material sharedFlashMaterial;
     private static Material sharedSparkMaterial;
+
+    /// <summary>Raised when a bullet damages an enemy: (isKill, isHeadshot).</summary>
+    public static event Action<bool, bool> EnemyHit;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
     {
         BulletPool.Clear();
         SparkPool.Clear();
-        sharedBulletMaterial = null;
-        sharedFlashMaterial = null;
-        sharedSparkMaterial = null;
+        EnemyHit = null;
+        ReleaseSharedMaterials();
     }
 
-    public static void PrewarmPool(int bulletCount = 16, int sparkCount = 8)
+    public static void ReleaseSharedMaterials()
+    {
+        if (sharedBulletMaterial != null) { Destroy(sharedBulletMaterial); sharedBulletMaterial = null; }
+        if (sharedFlashMaterial != null) { Destroy(sharedFlashMaterial); sharedFlashMaterial = null; }
+        if (sharedSparkMaterial != null) { Destroy(sharedSparkMaterial); sharedSparkMaterial = null; }
+    }
+
+    public static void PrewarmPool(int bulletCount = 24, int sparkCount = 12)
     {
         GetBulletMaterial();
         GetFlashMaterial();
@@ -148,7 +159,14 @@ public class Bullet : MonoBehaviour
 
         if (distance > 0.0001f)
         {
-            int hitCount = Physics.RaycastNonAlloc(start, step / distance, RayHitBuffer, distance, ~0, QueryTriggerInteraction.Ignore);
+            int hitCount = Physics.RaycastNonAlloc(
+                start,
+                step / distance,
+                RayHitBuffer,
+                distance,
+                GameLayers.CombatHitMask,
+                QueryTriggerInteraction.Ignore);
+
             float closestDist = float.MaxValue;
             RaycastHit? validHit = null;
 
@@ -180,9 +198,16 @@ public class Bullet : MonoBehaviour
     private void HandleHit(RaycastHit hit)
     {
         Health targetHealth = hit.collider.GetComponentInParent<Health>();
-        if (targetHealth != null)
+        bool hitEnemy = targetHealth != null && !targetHealth.IsDead;
+
+        if (hitEnemy)
         {
-            targetHealth.TakeDamage(damage, velocity.normalized);
+            bool isHeadshot = IsHeadshotHit(hit);
+            float finalDamage = isHeadshot ? damage * HeadshotMultiplier : damage;
+            targetHealth.TakeDamage(finalDamage, velocity.normalized, isHeadshot);
+            bool killed = targetHealth.IsDead;
+            EnemyHit?.Invoke(killed, isHeadshot);
+            GameAudio.PlayHitmarker(killed, isHeadshot);
         }
 
         if (hit.rigidbody != null)
@@ -190,9 +215,26 @@ public class Bullet : MonoBehaviour
             hit.rigidbody.AddForceAtPosition(velocity.normalized * 6f, hit.point, ForceMode.Impulse);
         }
 
-        GameAudio.PlayBulletImpact(hit.point, targetHealth != null);
+        GameAudio.PlayBulletImpact(hit.point, hitEnemy);
         SpawnImpactSpark(hit.point, hit.normal);
         ReturnToPool();
+    }
+
+    private static bool IsHeadshotHit(RaycastHit hit)
+    {
+        if (hit.collider == null)
+        {
+            return false;
+        }
+
+        Bounds b = hit.collider.bounds;
+        if (b.size.y < 1.0f)
+        {
+            return false;
+        }
+
+        float headThresholdY = b.min.y + b.size.y * 0.76f;
+        return hit.point.y >= headThresholdY;
     }
 
     private static void SpawnImpactSpark(Vector3 point, Vector3 normal)
@@ -268,7 +310,7 @@ public class Bullet : MonoBehaviour
         if (sharedBulletMaterial == null)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Universal Render Pipeline/Unlit");
-            sharedBulletMaterial = new Material(shader);
+            sharedBulletMaterial = new Material(shader) { name = "SharedBulletMat" };
             if (sharedBulletMaterial.HasProperty("_BaseColor"))
             {
                 sharedBulletMaterial.SetColor("_BaseColor", new Color(0.86f, 0.67f, 0.28f, 1f));
@@ -289,7 +331,7 @@ public class Bullet : MonoBehaviour
     {
         if (sharedFlashMaterial == null)
         {
-            sharedFlashMaterial = CreateSoftFlashMaterial(new Color(1f, 0.78f, 0.35f, 1f));
+            sharedFlashMaterial = CreateSoftFlashMaterial("SharedFlashMat", new Color(1f, 0.78f, 0.35f, 1f));
         }
         return sharedFlashMaterial;
     }
@@ -298,23 +340,17 @@ public class Bullet : MonoBehaviour
     {
         if (sharedSparkMaterial == null)
         {
-            sharedSparkMaterial = CreateSoftFlashMaterial(new Color(1f, 0.7f, 0.25f, 1f));
+            sharedSparkMaterial = CreateSoftFlashMaterial("SharedSparkMat", new Color(1f, 0.7f, 0.25f, 1f));
         }
         return sharedSparkMaterial;
     }
 
-    private static Material CreateSoftFlashMaterial(Color baseColor)
+    private static Material CreateSoftFlashMaterial(string name, Color baseColor)
     {
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Universal Render Pipeline/Lit");
-        Material mat = new Material(shader);
-        if (mat.HasProperty("_BaseColor"))
-        {
-            mat.SetColor("_BaseColor", baseColor);
-        }
-        if (mat.HasProperty("_Color"))
-        {
-            mat.SetColor("_Color", baseColor);
-        }
+        Material mat = new Material(shader) { name = name };
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
         return mat;
     }
 }

@@ -3,15 +3,19 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// AI controller for all zombie archetypes (ShirtlessZombieFree, ZombieMale_AAB, ZombieMutant, FatZombie).
-/// Chases the player using CharacterController, raises arms in a zombie stance via Humanoid IK,
-/// swipes to damage the player at close range, and collapses when defeated.
+/// Pooled AI controller for all zombie archetypes.
+/// Uses O(1) spatial-grid separation, staggered water queries, obstacle-avoidance steering,
+/// frustum-culled Humanoid IK, hit stagger/knockback, directional collapse death, and contact blob shadows.
 /// </summary>
 [RequireComponent(typeof(Animator))]
 [RequireComponent(typeof(CharacterController))]
 [RequireComponent(typeof(Health))]
 public class ZombieAI : MonoBehaviour
 {
+    private const float IkCullDistanceSq = 42f * 42f;
+    private const float WaterCheckInterval = 0.16f;
+    private const float ObstacleProbeDist = 1.6f;
+
     [SerializeField] private float moveSpeed = 2.2f;
     [SerializeField] private float patrolSpeed = 1.1f;
     [SerializeField] private float chaseRange = 38f;
@@ -27,13 +31,15 @@ public class ZombieAI : MonoBehaviour
 
     private static readonly int SpeedHash = Animator.StringToHash("Speed");
     private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
-    private static readonly List<ZombieAI> ActiveInstances = new List<ZombieAI>();
-    private static readonly RaycastHit[] AttackObstructionBuffer = new RaycastHit[12];
+    private static readonly List<ZombieAI> ActiveInstances = new List<ZombieAI>(96);
+    private static readonly RaycastHit[] AttackObstructionBuffer = new RaycastHit[16];
+    private static Camera cachedCam;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
     {
         ActiveInstances.Clear();
+        cachedCam = null;
     }
 
     private Animator animator;
@@ -42,13 +48,23 @@ public class ZombieAI : MonoBehaviour
     private Transform targetPlayer;
     private Health targetHealth;
     private CharacterController targetController;
+    private ZombieArchetype currentArchetype;
+    private ZombieSpatialGrid spatialGrid;
 
     private Vector3 homePoint;
     private Vector3 patrolTarget;
+    private Vector3 cachedPosition;
+    private Vector3 cachedWaterSafeDir;
+    private Vector3 staggerVelocity;
+    private float staggerTimer;
     private float nextPatrolPickTime;
     private float patrolPauseUntil;
     private float nextGroanTime;
-    private float lastRecordedHealth;
+    private float nextWaterCheckTime;
+    private float lastWaterSafeResult;
+    private float nextObstacleCheckTime;
+    private float obstacleAvoidAngle;
+    private float waveSpeedMultiplier = 1f;
 
     private float personalMoveSpeed;
     private float personalPatrolSpeed;
@@ -62,10 +78,18 @@ public class ZombieAI : MonoBehaviour
     private bool attackDealtDamage;
     private bool deathHandled;
     private float deathFallProgress;
+    private float deathTimer;
     private Quaternion deathStartRot;
     private Quaternion deathEndRot;
+    private bool readyToReturnToPool;
 
     public bool IsChasing { get; private set; }
+    public bool IsAlive => health != null && !health.IsDead;
+    public bool ReadyToReturnToPool => readyToReturnToPool;
+    public Vector3 CachedPosition => cachedPosition;
+    public string ArchetypeId => currentArchetype != null ? currentArchetype.Id : string.Empty;
+    public Health HealthComponent => health;
+    public CharacterController ControllerComponent => controller;
 
     private void Awake()
     {
@@ -74,6 +98,7 @@ public class ZombieAI : MonoBehaviour
         health = GetComponent<Health>();
 
         animator.applyRootMotion = false;
+        GameLayers.SetLayerRecursively(gameObject, GameLayers.ZombieLayer);
 
         if (controller.center == Vector3.zero && Mathf.Approximately(controller.height, 2f))
         {
@@ -86,29 +111,49 @@ public class ZombieAI : MonoBehaviour
 
         foreach (Renderer r in GetComponentsInChildren<Renderer>(true))
         {
+            if (r.gameObject.name == "BlobShadow") continue;
             r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
         }
 
+        BlobShadow.Attach(gameObject, Mathf.Max(0.45f, controller.radius * 1.45f));
+
         homePoint = transform.position;
         patrolTarget = homePoint;
-        nextGroanTime = Time.time + Random.Range(2f, 8f);
-        lastRecordedHealth = health != null ? health.MaxHealth : 100f;
+        cachedPosition = transform.position;
+        RandomizePersonalTraits();
+    }
 
-        personalMoveSpeed = moveSpeed * Random.Range(0.78f, 1.24f);
+    private void RandomizePersonalTraits()
+    {
+        nextGroanTime = Time.time + Random.Range(2f, 8f);
+        nextWaterCheckTime = Time.time + Random.Range(0f, WaterCheckInterval);
+        nextObstacleCheckTime = Time.time + Random.Range(0f, 0.2f);
+        personalMoveSpeed = moveSpeed * waveSpeedMultiplier * Random.Range(0.78f, 1.24f);
         personalPatrolSpeed = patrolSpeed * Random.Range(0.80f, 1.20f);
         personalChaseRange = chaseRange * Random.Range(0.68f, 1.05f);
         flankAngleOffset = Random.Range(-56f, 56f);
         flankDriftPhase = Random.Range(0f, Mathf.PI * 2f);
     }
 
+    public void SetSpatialGrid(ZombieSpatialGrid grid)
+    {
+        spatialGrid = grid;
+    }
+
     public void SetHomePoint(Vector3 pos)
     {
         homePoint = pos;
         patrolTarget = pos;
+        cachedPosition = pos;
     }
 
-    /// <summary>Applies archetype movement, range, and combat values to this zombie instance.</summary>
+    public void SetWaveSpeedMultiplier(float multiplier)
+    {
+        waveSpeedMultiplier = Mathf.Clamp(multiplier, 0.75f, 1.65f);
+        personalMoveSpeed = moveSpeed * waveSpeedMultiplier * Random.Range(0.85f, 1.20f);
+    }
+
     public void ApplyArchetype(ZombieArchetype archetype)
     {
         if (archetype == null)
@@ -116,6 +161,7 @@ public class ZombieAI : MonoBehaviour
             return;
         }
 
+        currentArchetype = archetype;
         moveSpeed = archetype.MoveSpeed;
         patrolSpeed = archetype.PatrolSpeed;
         chaseRange = archetype.ChaseRange;
@@ -123,10 +169,58 @@ public class ZombieAI : MonoBehaviour
         attackHitRadius = archetype.AttackHitRadius;
         attackDamagePercent = archetype.AttackDamagePercent;
         attackCooldown = archetype.AttackCooldown;
+        RandomizePersonalTraits();
+    }
 
-        personalMoveSpeed = moveSpeed * Random.Range(0.78f, 1.24f);
-        personalPatrolSpeed = patrolSpeed * Random.Range(0.80f, 1.20f);
-        personalChaseRange = chaseRange * Random.Range(0.72f, 1.08f);
+    /// <summary>Prepares a pooled zombie for clean reuse at a new spawn location.</summary>
+    public void ResetForPool(Vector3 spawnPos, Quaternion rotation, ZombieArchetype archetype, float speedMult)
+    {
+        readyToReturnToPool = false;
+        deathHandled = false;
+        deathFallProgress = 0f;
+        deathTimer = 0f;
+        staggerTimer = 0f;
+        staggerVelocity = Vector3.zero;
+        verticalVelocity = 0f;
+        attackTimer = 0f;
+        attackDealtDamage = false;
+        nextAttackTime = 0f;
+        IsChasing = false;
+        obstacleAvoidAngle = 0f;
+        waveSpeedMultiplier = Mathf.Clamp(speedMult, 0.75f, 1.65f);
+
+        if (controller != null)
+        {
+            controller.enabled = false;
+        }
+        transform.SetPositionAndRotation(spawnPos, rotation);
+        if (controller != null)
+        {
+            controller.enabled = true;
+        }
+
+        if (animator != null)
+        {
+            animator.enabled = true;
+            animator.Rebind();
+            animator.Update(0f);
+        }
+
+        if (archetype != null)
+        {
+            ApplyArchetype(archetype);
+            if (health != null)
+            {
+                health.ResetForPool(archetype.MaxHealth);
+            }
+        }
+        else if (health != null)
+        {
+            health.ResetForPool();
+        }
+
+        SetHomePoint(spawnPos);
+        gameObject.SetActive(true);
     }
 
     private void OnEnable()
@@ -138,7 +232,7 @@ public class ZombieAI : MonoBehaviour
         if (health != null)
         {
             health.Died += OnDied;
-            health.HealthChanged += OnHealthChanged;
+            health.Damaged += OnDamaged;
         }
     }
 
@@ -149,17 +243,27 @@ public class ZombieAI : MonoBehaviour
         if (health != null)
         {
             health.Died -= OnDied;
-            health.HealthChanged -= OnHealthChanged;
+            health.Damaged -= OnDamaged;
         }
     }
 
-    private void OnHealthChanged(float current, float max)
+    private void OnDamaged(float amount, Vector3 hitDir, bool isHeadshot)
     {
-        if (current < lastRecordedHealth && current > 0f)
+        if (health.IsDead)
         {
-            GameAudio.PlayZombieHit(transform.position + Vector3.up * 1.4f);
+            return;
         }
-        lastRecordedHealth = current;
+
+        GameAudio.PlayZombieHit(cachedPosition + Vector3.up * 1.4f);
+
+        // Apply crisp knockback/stagger impulse scaled up on headshots.
+        Vector3 flatDir = new Vector3(hitDir.x, 0f, hitDir.z);
+        if (flatDir.sqrMagnitude > 0.001f)
+        {
+            float knockStrength = isHeadshot ? 4.2f : Mathf.Clamp(amount * 0.06f, 1.2f, 3.0f);
+            staggerVelocity = flatDir.normalized * knockStrength;
+            staggerTimer = isHeadshot ? 0.24f : 0.12f;
+        }
     }
 
     private void Update()
@@ -169,6 +273,8 @@ public class ZombieAI : MonoBehaviour
         {
             return;
         }
+
+        cachedPosition = transform.position;
 
         if (health.IsDead)
         {
@@ -180,12 +286,11 @@ public class ZombieAI : MonoBehaviour
         EnsureTarget();
 
         bool grounded = controller.isGrounded;
-        if (!grounded && transform.position.y <= 0.001f && verticalVelocity <= 0f &&
-            !Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, 2f, ~0, QueryTriggerInteraction.Ignore))
+        if (!grounded && cachedPosition.y <= 0.001f && verticalVelocity <= 0f &&
+            !Physics.Raycast(cachedPosition + Vector3.up * 0.25f, Vector3.down, 2f, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
         {
-            Vector3 pos = transform.position;
-            pos.y = 0f;
-            transform.position = pos;
+            cachedPosition.y = 0f;
+            transform.position = cachedPosition;
             verticalVelocity = 0f;
             grounded = true;
         }
@@ -196,13 +301,20 @@ public class ZombieAI : MonoBehaviour
         Vector3 moveDir = Vector3.zero;
         bool chasingNow = false;
 
-        float distance = 999f;
+        if (staggerTimer > 0f)
+        {
+            staggerTimer -= dt;
+            staggerVelocity = Vector3.MoveTowards(staggerVelocity, Vector3.zero, 14f * dt);
+        }
+
         if (targetPlayer != null && targetHealth != null && !targetHealth.IsDead)
         {
-            Vector3 toPlayer = targetPlayer.position - transform.position;
+            Vector3 toPlayer = targetPlayer.position - cachedPosition;
             toPlayer.y = 0f;
-            distance = toPlayer.magnitude;
-            bool playerDeepInWater = FloodedGroundsBackground.HasWater && targetPlayer.position.y < FloodedGroundsBackground.WaterLevelY - 0.6f;
+            float distance = toPlayer.magnitude;
+            bool playerDeepInWater = FloodedGroundsBackground.HasWater &&
+                                     FloodedGroundsBackground.TryGetWaterSurfaceAt(targetPlayer.position, out float playerWaterY) &&
+                                     targetPlayer.position.y < playerWaterY - 0.6f;
 
             if (distance <= personalChaseRange && !playerDeepInWater)
             {
@@ -210,7 +322,7 @@ public class ZombieAI : MonoBehaviour
                 if (Time.time >= nextGroanTime)
                 {
                     nextGroanTime = Time.time + Random.Range(4.5f, 10.5f);
-                    GameAudio.PlayZombieGroan(transform.position + Vector3.up * 1.5f);
+                    GameAudio.PlayZombieGroan(cachedPosition + Vector3.up * 1.5f);
                 }
 
                 if (distance > 0.01f)
@@ -225,17 +337,20 @@ public class ZombieAI : MonoBehaviour
                     desiredDir.y = 0f;
 
                     Vector3 steerDir = desiredDir.sqrMagnitude > 0.001f ? desiredDir.normalized : directDir;
+                    steerDir = ApplyObstacleAvoidance(steerDir);
+
                     Quaternion targetRot = Quaternion.LookRotation(distance <= 3.5f ? directDir : steerDir);
                     transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, turnSpeed * dt);
 
-                    if (attackTimer <= 0f && distance > attackRange * 0.85f && TryResolveDryMoveDirection(steerDir, out Vector3 safeDir))
+                    if (staggerTimer <= 0.05f && attackTimer <= 0f && distance > attackRange * 0.85f &&
+                        TryResolveDryMoveDirectionCached(steerDir, out Vector3 safeDir))
                     {
                         moveDir = safeDir;
                         currentSpeed = personalMoveSpeed;
                     }
                 }
 
-                if (attackTimer <= 0f && Time.time >= nextAttackTime && IsPlayerOnSameFloorAndInRange(attackRange))
+                if (staggerTimer <= 0f && attackTimer <= 0f && Time.time >= nextAttackTime && IsPlayerOnSameFloorAndInRange(attackRange))
                 {
                     StartAttack();
                 }
@@ -249,8 +364,9 @@ public class ZombieAI : MonoBehaviour
         UpdateAttack(dt);
         IsChasing = chasingNow || attackTimer > 0f;
 
-        Vector3 motion = moveDir * currentSpeed + Vector3.up * verticalVelocity;
+        Vector3 motion = moveDir * currentSpeed + staggerVelocity + Vector3.up * verticalVelocity;
         controller.Move(motion * dt);
+        cachedPosition = transform.position;
 
         animator.SetBool(IsGroundedHash, grounded);
         animator.SetFloat(SpeedHash, currentSpeed, 0.15f, dt);
@@ -273,14 +389,15 @@ public class ZombieAI : MonoBehaviour
             return;
         }
 
-        Vector3 toPatrol = patrolTarget - transform.position;
+        Vector3 toPatrol = patrolTarget - cachedPosition;
         toPatrol.y = 0f;
         if (toPatrol.magnitude > 0.9f)
         {
             Vector3 desired = toPatrol.normalized + ComputeSeparationVector(2.8f) * 1.2f;
             desired.y = 0f;
             Vector3 dir = desired.sqrMagnitude > 0.001f ? desired.normalized : toPatrol.normalized;
-            if (TryResolveDryMoveDirection(dir, out Vector3 safeDir))
+            dir = ApplyObstacleAvoidance(dir);
+            if (TryResolveDryMoveDirectionCached(dir, out Vector3 safeDir))
             {
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(safeDir), turnSpeed * 0.55f * dt);
                 moveDir = safeDir;
@@ -289,21 +406,61 @@ public class ZombieAI : MonoBehaviour
         }
     }
 
+    private Vector3 ApplyObstacleAvoidance(Vector3 steerDir)
+    {
+        if (Time.time >= nextObstacleCheckTime)
+        {
+            nextObstacleCheckTime = Time.time + 0.18f;
+            Vector3 origin = cachedPosition + Vector3.up * 0.85f;
+            if (Physics.Raycast(origin, steerDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+            {
+                Vector3 leftDir = Quaternion.Euler(0f, -55f, 0f) * steerDir;
+                Vector3 rightDir = Quaternion.Euler(0f, 55f, 0f) * steerDir;
+                bool leftBlocked = Physics.Raycast(origin, leftDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+                bool rightBlocked = Physics.Raycast(origin, rightDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+
+                if (!leftBlocked && rightBlocked)
+                {
+                    obstacleAvoidAngle = -60f;
+                }
+                else if (leftBlocked && !rightBlocked)
+                {
+                    obstacleAvoidAngle = 60f;
+                }
+                else
+                {
+                    obstacleAvoidAngle = (flankAngleOffset >= 0f ? 68f : -68f);
+                }
+            }
+            else
+            {
+                obstacleAvoidAngle = 0f;
+            }
+        }
+
+        return Mathf.Abs(obstacleAvoidAngle) > 0.1f
+            ? Quaternion.Euler(0f, obstacleAvoidAngle, 0f) * steerDir
+            : steerDir;
+    }
+
     private Vector3 ComputeSeparationVector(float radius)
     {
+        if (spatialGrid != null)
+        {
+            return spatialGrid.ComputeSeparation(this, cachedPosition, radius);
+        }
+
         Vector3 push = Vector3.zero;
         float radiusSq = radius * radius;
-        Vector3 myPos = transform.position;
-
         for (int i = 0; i < ActiveInstances.Count; i++)
         {
             ZombieAI other = ActiveInstances[i];
-            if (other == null || other == this || (other.health != null && other.health.IsDead))
+            if (other == null || other == this || !other.IsAlive)
             {
                 continue;
             }
 
-            Vector3 diff = myPos - other.transform.position;
+            Vector3 diff = cachedPosition - other.cachedPosition;
             diff.y = 0f;
             float sq = diff.sqrMagnitude;
             if (sq > 0.0001f && sq < radiusSq)
@@ -314,6 +471,32 @@ public class ZombieAI : MonoBehaviour
         }
 
         return push;
+    }
+
+    private bool TryResolveDryMoveDirectionCached(Vector3 desiredDir, out Vector3 safeDir)
+    {
+        if (!FloodedGroundsBackground.HasWater)
+        {
+            safeDir = desiredDir;
+            return true;
+        }
+
+        if (Time.time < nextWaterCheckTime)
+        {
+            if (lastWaterSafeResult > 0f)
+            {
+                safeDir = cachedWaterSafeDir.sqrMagnitude > 0.01f ? cachedWaterSafeDir : desiredDir;
+                return true;
+            }
+            safeDir = Vector3.zero;
+            return false;
+        }
+
+        nextWaterCheckTime = Time.time + WaterCheckInterval;
+        bool ok = TryResolveDryMoveDirection(desiredDir, out safeDir);
+        lastWaterSafeResult = ok ? 1f : 0f;
+        cachedWaterSafeDir = safeDir;
+        return ok;
     }
 
     private bool TryResolveDryMoveDirection(Vector3 desiredDir, out Vector3 safeDir)
@@ -341,14 +524,14 @@ public class ZombieAI : MonoBehaviour
 
     private bool WouldEnterDeepWater(Vector3 dir)
     {
-        if (!FloodedGroundsBackground.HasWater)
+        Vector3 aheadProbe = cachedPosition + dir * 1.1f + Vector3.up * 0.5f;
+        if (!FloodedGroundsBackground.TryGetWaterSurfaceAt(aheadProbe, out float waterY))
         {
             return false;
         }
 
-        Vector3 aheadProbe = transform.position + dir * 1.1f + Vector3.up * 0.5f;
-        Vector3 aheadSurface = FloodedGroundsBackground.SampleSurfaceBelow(aheadProbe);
-        return aheadSurface.y < FloodedGroundsBackground.WaterLevelY - 0.35f;
+        float terrainY = FloodedGroundsBackground.SampleTerrainHeightAt(aheadProbe);
+        return terrainY < waterY - 0.35f;
     }
 
     private void StartAttack()
@@ -356,7 +539,7 @@ public class ZombieAI : MonoBehaviour
         attackTimer = 0.45f;
         attackDealtDamage = false;
         nextAttackTime = Time.time + attackCooldown;
-        GameAudio.PlayZombieAttack(transform.position + Vector3.up * 1.5f);
+        GameAudio.PlayZombieAttack(cachedPosition + Vector3.up * 1.5f);
     }
 
     private void UpdateAttack(float dt)
@@ -368,7 +551,6 @@ public class ZombieAI : MonoBehaviour
 
         attackTimer -= dt;
 
-        // Deal damage near the peak of the swipe (~0.22s in).
         if (!attackDealtDamage && attackTimer <= 0.23f)
         {
             attackDealtDamage = true;
@@ -379,10 +561,6 @@ public class ZombieAI : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Returns true only when the target player is on the same floor (within vertical reach,
-    /// within horizontal attack radius, and with no floor/ceiling/wall collider blocking the strike).
-    /// </summary>
     private bool IsPlayerOnSameFloorAndInRange(float maxHorizontalRadius)
     {
         if (targetPlayer == null || targetHealth == null || targetHealth.IsDead)
@@ -390,7 +568,7 @@ public class ZombieAI : MonoBehaviour
             return false;
         }
 
-        Vector3 toTarget = targetPlayer.position - transform.position;
+        Vector3 toTarget = targetPlayer.position - cachedPosition;
         if (Mathf.Abs(toTarget.y) > maxAttackVerticalDelta)
         {
             return false;
@@ -404,7 +582,7 @@ public class ZombieAI : MonoBehaviour
 
         float zombieStrikeHeight = controller != null ? Mathf.Clamp(controller.height * 0.62f, 0.7f, 1.4f) : 1.15f;
         float playerBodyHeight = targetController != null ? Mathf.Max(0.30f, targetController.height * 0.50f) : 0.90f;
-        Vector3 origin = transform.position + Vector3.up * zombieStrikeHeight;
+        Vector3 origin = cachedPosition + Vector3.up * zombieStrikeHeight;
         Vector3 targetCenter = targetPlayer.position + Vector3.up * playerBodyHeight;
         Vector3 ray = targetCenter - origin;
         float rayLen = ray.magnitude;
@@ -413,24 +591,8 @@ public class ZombieAI : MonoBehaviour
             return true;
         }
 
-        int hits = Physics.RaycastNonAlloc(origin, ray / rayLen, AttackObstructionBuffer, rayLen, ~0, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < hits; i++)
-        {
-            Collider col = AttackObstructionBuffer[i].collider;
-            if (col == null || col.transform.IsChildOf(transform) || col.transform.IsChildOf(targetPlayer))
-            {
-                continue;
-            }
-
-            if (col.GetComponentInParent<ZombieAI>() != null)
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return true;
+        int hits = Physics.RaycastNonAlloc(origin, ray / rayLen, AttackObstructionBuffer, rayLen, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+        return hits == 0;
     }
 
     private void OnAnimatorIK(int layerIndex)
@@ -440,9 +602,18 @@ public class ZombieAI : MonoBehaviour
             return;
         }
 
-        if (targetPlayer != null && (targetPlayer.position - transform.position).sqrMagnitude > 3600f)
+        if (cachedCam == null || !cachedCam.isActiveAndEnabled)
         {
-            return;
+            cachedCam = Camera.main;
+        }
+
+        if (cachedCam != null)
+        {
+            Vector3 toZombie = cachedPosition - cachedCam.transform.position;
+            if (toZombie.sqrMagnitude > IkCullDistanceSq || Vector3.Dot(cachedCam.transform.forward, toZombie) < -2f)
+            {
+                return;
+            }
         }
 
         float swipe = 0f;
@@ -456,7 +627,6 @@ public class ZombieAI : MonoBehaviour
         float handHalfWidth = controller != null ? Mathf.Max(0.24f, controller.radius * 0.72f) : 0.24f;
         float handForward = controller != null ? Mathf.Max(0.42f, controller.radius * 1.15f) : 0.42f;
 
-        // Zombie outstretched arms pose + forward swipe when attacking, scaled to body width/height.
         Vector3 rightLocal = new Vector3(handHalfWidth - swipe * 0.18f, 1.32f * heightScale - swipe * 0.08f, handForward + swipe * 0.28f);
         Vector3 leftLocal = new Vector3(-handHalfWidth + swipe * 0.18f, 1.30f * heightScale - swipe * 0.08f, (handForward - 0.02f) + swipe * 0.28f);
 
@@ -505,22 +675,35 @@ public class ZombieAI : MonoBehaviour
 
         IsChasing = false;
         deathHandled = true;
+        deathTimer = 2.6f;
         animator.enabled = false;
         controller.enabled = false;
         deathStartRot = transform.rotation;
-        deathEndRot = Quaternion.Euler(-85f, transform.eulerAngles.y, 0f);
-        GameAudio.PlayZombieDeath(transform.position + Vector3.up * 1.2f);
-        Destroy(gameObject, 3f);
+
+        // Collapse away from the lethal shot direction for natural impact feedback.
+        Vector3 hitDir = health != null ? health.LastHitDirection : transform.forward;
+        Vector3 flatHit = new Vector3(hitDir.x, 0f, hitDir.z);
+        Vector3 fallAxis = flatHit.sqrMagnitude > 0.01f
+            ? Vector3.Cross(Vector3.up, flatHit.normalized)
+            : transform.right;
+        deathEndRot = Quaternion.AngleAxis(86f, fallAxis) * transform.rotation;
+
+        GameAudio.PlayZombieDeath(cachedPosition + Vector3.up * 1.2f);
     }
 
     private void UpdateDeathCollapse(float dt)
     {
-        if (deathFallProgress >= 1f)
+        if (deathFallProgress < 1f)
         {
-            return;
+            deathFallProgress = Mathf.Min(1f, deathFallProgress + dt * 3.4f);
+            float eased = 1f - (1f - deathFallProgress) * (1f - deathFallProgress);
+            transform.rotation = Quaternion.Slerp(deathStartRot, deathEndRot, eased);
         }
 
-        deathFallProgress = Mathf.Min(1f, deathFallProgress + dt * 3f);
-        transform.rotation = Quaternion.Slerp(deathStartRot, deathEndRot, deathFallProgress);
+        deathTimer -= dt;
+        if (deathTimer <= 0f)
+        {
+            readyToReturnToPool = true;
+        }
     }
 }

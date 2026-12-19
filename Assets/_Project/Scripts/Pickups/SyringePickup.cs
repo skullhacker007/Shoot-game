@@ -3,13 +3,11 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Syringe with Water pickup. Pressing the interact key (E) near it adds one syringe to the player's
-/// PlayerInventory. Loads the prefab from Resources/Items, which ResourceCopySetup copies in on editor load.
-/// Placement and hover motion come from WorldPickup.
+/// Syringe with Water pickup. Pressing E adds one syringe to PlayerInventory.
 /// </summary>
 public class SyringePickup : WorldPickup
 {
-    public const string ResourcePath = "Items/Syringe_With_Water";
+    public const string ResourcePath = GameConstants.SyringeResourcePath;
 
     private static GameObject cachedPrefab;
 
@@ -28,7 +26,6 @@ public class SyringePickup : WorldPickup
         InitializeHover();
     }
 
-    /// <summary>Creates a syringe pickup resting at the given world surface position.</summary>
     public static SyringePickup Create(Vector3 surfacePosition)
     {
         if (cachedPrefab == null)

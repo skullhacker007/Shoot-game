@@ -32,6 +32,11 @@ public class GameAudio : MonoBehaviour
         "melee_hit",
         "melee_hit_heavy",
         "weapon_swap",
+        "empty_click",
+        "reload_gun",
+        "hitmarker",
+        "hitmarker_kill",
+        "headshot_ping",
         "zombie_groan_a",
         "zombie_groan_b",
         "zombie_attack",
@@ -84,6 +89,8 @@ public class GameAudio : MonoBehaviour
     }
 
     private readonly AudioSource[] sources = new AudioSource[PoolSize];
+    private readonly float[] sourcePlayStart = new float[PoolSize];
+    private readonly int[] sourcePriorities = new int[PoolSize];
     private int nextSourceIndex;
 
     public static void PlayGunshot(string weaponName, Vector3 position)
@@ -99,7 +106,27 @@ public class GameAudio : MonoBehaviour
         float pitch = Random.Range(0.96f, 1.04f);
         float vol = weaponName == "Bennelli_M4" ? 0.95f : (weaponName == "Uzi" ? 0.7f : 0.85f);
         float maxDistance = weaponName == "Bennelli_M4" ? 125f : (weaponName == "Uzi" ? 95f : (weaponName == "M1911" ? 85f : 180f));
-        instance.PlayClipAt(GetOrCreateClip(key), position, vol, pitch, 2f, maxDistance);
+        instance.PlayClipAt(GetOrCreateClip(key), position, vol, pitch, 2f, maxDistance, priority: 10);
+    }
+
+    public static void PlayEmptyClick(Vector3 position)
+    {
+        EnsureInstance();
+        instance.PlayClipAt(GetOrCreateClip("empty_click"), position, 0.45f, Random.Range(0.95f, 1.05f), 0.5f, 10f, priority: 8);
+    }
+
+    public static void PlayReload(Vector3 position)
+    {
+        EnsureInstance();
+        instance.PlayClipAt(GetOrCreateClip("reload_gun"), position, 0.55f, Random.Range(0.96f, 1.04f), 0.5f, 14f, priority: 8);
+    }
+
+    public static void PlayHitmarker(bool kill, bool headshot)
+    {
+        EnsureInstance();
+        string key = headshot ? "headshot_ping" : (kill ? "hitmarker_kill" : "hitmarker");
+        float vol = headshot ? 0.52f : (kill ? 0.45f : 0.28f);
+        instance.Play2DClip(GetOrCreateClip(key), vol, Random.Range(0.97f, 1.03f));
     }
 
     public static void PlayBulletImpact(Vector3 position, bool hitEnemy)
@@ -200,27 +227,77 @@ public class GameAudio : MonoBehaviour
         }
     }
 
-    private void PlayClipAt(AudioClip clip, Vector3 position, float volume, float pitch, float minDist, float maxDist)
+    private void Play2DClip(AudioClip clip, float volume, float pitch)
+    {
+        if (clip == null) return;
+        int idx = SelectAudioSourceIndex(12);
+        AudioSource src = sources[idx];
+        if (src == null) return;
+
+        src.spatialBlend = 0f;
+        src.clip = clip;
+        src.volume = Mathf.Clamp01(volume);
+        src.pitch = Mathf.Clamp(pitch, 0.5f, 2f);
+        sourcePlayStart[idx] = Time.unscaledTime;
+        sourcePriorities[idx] = 12;
+        src.Play();
+    }
+
+    private void PlayClipAt(AudioClip clip, Vector3 position, float volume, float pitch, float minDist, float maxDist, int priority = 5)
     {
         if (clip == null)
         {
             return;
         }
 
-        AudioSource src = sources[nextSourceIndex];
-        nextSourceIndex = (nextSourceIndex + 1) % PoolSize;
+        int idx = SelectAudioSourceIndex(priority);
+        AudioSource src = sources[idx];
         if (src == null)
         {
             return;
         }
 
+        src.spatialBlend = 1f;
         src.transform.position = position;
         src.clip = clip;
         src.volume = Mathf.Clamp01(volume);
         src.pitch = Mathf.Clamp(pitch, 0.5f, 2f);
         src.minDistance = Mathf.Max(0.1f, minDist);
         src.maxDistance = Mathf.Max(src.minDistance + 1f, maxDist);
+        sourcePlayStart[idx] = Time.unscaledTime;
+        sourcePriorities[idx] = priority;
         src.Play();
+    }
+
+    private int SelectAudioSourceIndex(int incomingPriority)
+    {
+        // Prefer an idle AudioSource first so loud active sounds (e.g. gunshots) are never cut off.
+        for (int i = 0; i < PoolSize; i++)
+        {
+            int idx = (nextSourceIndex + i) % PoolSize;
+            if (sources[idx] != null && !sources[idx].isPlaying)
+            {
+                nextSourceIndex = (idx + 1) % PoolSize;
+                return idx;
+            }
+        }
+
+        // All sources busy: steal the oldest source with priority <= incomingPriority.
+        int bestIdx = nextSourceIndex;
+        float oldestTime = float.MaxValue;
+        int lowestPriority = int.MaxValue;
+        for (int i = 0; i < PoolSize; i++)
+        {
+            if (sourcePriorities[i] < lowestPriority || (sourcePriorities[i] == lowestPriority && sourcePlayStart[i] < oldestTime))
+            {
+                lowestPriority = sourcePriorities[i];
+                oldestTime = sourcePlayStart[i];
+                bestIdx = i;
+            }
+        }
+
+        nextSourceIndex = (bestIdx + 1) % PoolSize;
+        return bestIdx;
     }
 
     private static AudioClip GetOrCreateClip(string key)
@@ -284,6 +361,11 @@ public class GameAudio : MonoBehaviour
             "melee_hit" => BuildSlashHitClip(key, 0.18f, 520f),
             "melee_hit_heavy" => BuildSlashHitClip(key, 0.25f, 390f),
             "weapon_swap" => BuildWhooshClip(key, 0.13f, 650f, 290f),
+            "empty_click" => BuildImpactClip(key, 0.055f, 1650f, 65f, true),
+            "reload_gun" => BuildWhooshClip(key, 0.24f, 920f, 410f),
+            "hitmarker" => BuildImpactClip(key, 0.05f, 1480f, 70f, true),
+            "hitmarker_kill" => BuildImpactClip(key, 0.09f, 980f, 38f, true),
+            "headshot_ping" => BuildImpactClip(key, 0.11f, 2150f, 32f, true),
             "zombie_groan_a" => BuildVoiceClip(key, VoiceProfile.GroanLow),
             "zombie_groan_b" => BuildVoiceClip(key, VoiceProfile.GroanHigh),
             "zombie_attack" => BuildVoiceClip(key, VoiceProfile.Snarl),
