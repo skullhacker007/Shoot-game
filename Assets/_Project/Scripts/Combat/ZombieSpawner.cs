@@ -204,6 +204,12 @@ public class ZombieSpawner : MonoBehaviour
             CullFarOutOfViewZombies(playerPos, cachedCam);
         }
 
+        // No new spawns while the player is swimming; spawning resumes once they are back on land.
+        if (FloodedGroundsBackground.IsInWater(playerPos, out _, out _))
+        {
+            return;
+        }
+
         int cap = MaxAnimatedZombies;
         int totalAccounted = activeEntries.Count + respawnTimers.Count;
         if (totalAccounted >= cap || Time.time < nextRetrySpawnTime)
@@ -526,16 +532,6 @@ public class ZombieSpawner : MonoBehaviour
 
         Vector3 baseForward = GetCameraFlatForward(cam, playerTransform);
 
-        if (spawnCounter % 5 == 0 && FloodedGroundsBackground.TryFindBuildingSpotInBand(
-                playerPos,
-                minSpawnDistance,
-                maxSpawnDistance,
-                candidate => IsValidSpawnCandidate(playerPos, cam, candidate, minZombieSpacing),
-                out spawnPos))
-        {
-            return true;
-        }
-
         float goldenAngle = (spawnCounter * 137.508f) % 360f;
         for (int attempt = 0; attempt < 24; attempt++)
         {
@@ -569,6 +565,19 @@ public class ZombieSpawner : MonoBehaviour
         flatDelta.y = 0f;
         float distSq = flatDelta.sqrMagnitude;
         if (distSq < minSpawnDistance * minSpawnDistance || distSq > maxSpawnDistance * maxSpawnDistance)
+        {
+            return false;
+        }
+
+        // Never spawn over water, on the water surface, or submerged ground.
+        if (FloodedGroundsBackground.TryGetWaterSurfaceAt(groundPos, out _))
+        {
+            return false;
+        }
+
+        // Land only: reject points on roofs, bridges or other raised surfaces (no sky spawns).
+        if (Terrain.activeTerrain != null &&
+            groundPos.y > FloodedGroundsBackground.SampleTerrainHeightAt(groundPos) + 1.0f)
         {
             return false;
         }

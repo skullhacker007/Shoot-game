@@ -127,6 +127,7 @@ public class PlayerHUD : MonoBehaviour
         if (isPaused)
         {
             Time.timeScale = 1f;
+            AudioListener.pause = false;
         }
         Unbind();
         HudSpriteFactory.DestroySprite(medicalSprite);
@@ -289,6 +290,7 @@ public class PlayerHUD : MonoBehaviour
         if (gameOver) return;
         isPaused = paused;
         Time.timeScale = paused ? 0f : 1f;
+        AudioListener.pause = paused;
         if (paused)
         {
             EnsureEventSystem();
@@ -313,6 +315,7 @@ public class PlayerHUD : MonoBehaviour
     private void RestartGameplay()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
         GameSettings.Save();
         GameLoader.PrepareForSceneReload();
         SceneManager.LoadScene(GameConstants.SampleSceneName);
@@ -321,6 +324,7 @@ public class PlayerHUD : MonoBehaviour
     private void ReturnToMainMenu()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
         GameSettings.Save();
         GameLoader.PrepareForSceneReload();
         ThirdPersonCamera.SetCursorLocked(false);
@@ -436,6 +440,7 @@ public class PlayerHUD : MonoBehaviour
         gameOver = true;
         isPaused = false;
         Time.timeScale = 1f;
+        AudioListener.pause = false;
         if (pausePanel != null) pausePanel.SetActive(false);
 
         if (MotorcycleInteractable.ActiveInstance != null)
@@ -617,7 +622,6 @@ public class PlayerHUD : MonoBehaviour
         pauseExitSprite = HudSpriteFactory.CreateExitIconSprite();
         pauseAimSprite = HudSpriteFactory.CreateAimIconSprite();
         pauseVolSprite = HudSpriteFactory.CreateVolumeIconSprite();
-        pauseVignetteTexture = HudSpriteFactory.BuildPauseVignetteTexture();
 
         Color obsidianGlass = new Color(0.047f, 0.059f, 0.078f, 0.94f);
         Color hairline = new Color(1f, 1f, 1f, 0.11f);
@@ -630,8 +634,9 @@ public class PlayerHUD : MonoBehaviour
         pausePanel.transform.SetParent(canvasParent, false);
         StretchFull(pausePanel.GetComponent<RectTransform>());
         RawImage scrim = pausePanel.GetComponent<RawImage>();
-        scrim.texture = pauseVignetteTexture;
-        scrim.color = Color.white;
+        // Plain full-screen rectangular dim (no oval vignette).
+        scrim.texture = Texture2D.whiteTexture;
+        scrim.color = new Color(0f, 0f, 0f, 0.62f);
         scrim.raycastTarget = true;
         pauseCanvasGroup = pausePanel.GetComponent<CanvasGroup>();
         pauseCanvasGroup.alpha = 1f;

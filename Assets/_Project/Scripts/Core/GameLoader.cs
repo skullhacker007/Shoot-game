@@ -26,6 +26,12 @@ public class GameLoader : MonoBehaviour
     private StartupMenuController menuController;
     private bool launchRequested;
 
+    // Loading watchdog: if no loading progress for this long, restart the load automatically.
+    private const float LoadStallTimeoutSeconds = 120f;
+    private const int MaxLoadRetries = 3;
+    private static int loadRetryCount;
+    private float lastProgressRealtime;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStaticState()
     {
@@ -103,6 +109,13 @@ public class GameLoader : MonoBehaviour
             yield return null;
         }
 
+        lastProgressRealtime = Time.realtimeSinceStartup;
+        StartCoroutine(StallWatchdogRoutine());
+        yield return NestedRoutine(LoadPipelineRoutine());
+    }
+
+    private IEnumerator LoadPipelineRoutine()
+    {
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = false;
 
@@ -116,17 +129,17 @@ public class GameLoader : MonoBehaviour
 
         // 1. Generate and decode all sound clips during loading.
         UpdateProgress(0.10f, "PHASE 01 / 06  •  AUDIO SYNTHESIS", "Synthesizing weapon, environment, and zombie audio...");
-        yield return StartCoroutine(GameAudio.PreloadAllClipsRoutine(clipsPerFrame: 2));
+        yield return NestedRoutine(GameAudio.PreloadAllClipsRoutine(clipsPerFrame: 2));
         UpdateProgress(0.18f, "PHASE 02 / 06  •  SURVIVOR & HORDE ASSETS", "Staging infected horde and survivor rigs...");
 
         // 2. Preload zombie and player prefabs.
-        yield return StartCoroutine(ZombieSpawner.PreloadPrefabsRoutine());
+        yield return NestedRoutine(ZombieSpawner.PreloadPrefabsRoutine());
         UpdateProgress(0.26f, "PHASE 02 / 06  •  SURVIVOR & HORDE ASSETS", "Loading survivor character assets...");
-        yield return StartCoroutine(CharacterSpawner.PreloadPlayerPrefabRoutine());
+        yield return NestedRoutine(CharacterSpawner.PreloadPlayerPrefabRoutine());
 
         // 3. Preload weapon prefabs and bullet/spark pools.
         UpdateProgress(0.32f, "PHASE 03 / 06  •  ARMORY & BALLISTICS", "Preloading firearms, melee weapons, and projectile pools...");
-        yield return StartCoroutine(WeaponPickup.PreloadWeaponsRoutine(PickupSpawner.PickupWeaponNames));
+        yield return NestedRoutine(WeaponPickup.PreloadWeaponsRoutine(PickupSpawner.PickupWeaponNames));
         Bullet.PrewarmPool(16, 8);
         UpdateProgress(0.40f, "PHASE 04 / 06  •  QUARANTINE ZONE", "Loading gameplay scene...");
         yield return null;
@@ -172,11 +185,11 @@ public class GameLoader : MonoBehaviour
 
         // 5. Load Scene_A asynchronously in background and convert environment in frame-budgeted chunks.
         UpdateProgress(0.62f, "PHASE 05 / 06  •  FLOODED GROUNDS", "Building Flooded Grounds terrain, water, and structures...");
-        yield return StartCoroutine(FloodedGroundsBackground.PrepareEnvironmentCoroutine(frameBudgetMs: 6f));
+        yield return NestedRoutine(FloodedGroundsBackground.PrepareEnvironmentCoroutine(frameBudgetMs: 6f));
         UpdateProgress(0.86f, "PHASE 06 / 06  •  SHADER WARMUP", "Compiling URP lighting, water, and foliage shaders...");
 
         // 6. Warm up shaders and URP pipeline states while the loading screen covers the viewport.
-        yield return StartCoroutine(WarmupShadersCoroutine());
+        yield return NestedRoutine(WarmupShadersCoroutine());
         UpdateProgress(1.0f, "DEPLOYMENT READY", $"Entering Quarantine Zone as {GameSessionConfig.PlayerName}...");
 
         // Let the progress bar glide smoothly to 100% before revealing gameplay.
@@ -195,6 +208,7 @@ public class GameLoader : MonoBehaviour
         IsLoadingComplete = true;
         IsGameplayStarted = true;
         IsManagedLoading = false;
+        loadRetryCount = 0;
 
         CharacterSpawner.StartGameplay();
 
@@ -227,8 +241,84 @@ public class GameLoader : MonoBehaviour
         Destroy(gameObject);
     }
 
+    /// <summary>
+    /// Runs a loading step. If the step throws, the load freezes here so the watchdog restarts it after the timeout.
+    /// </summary>
+    private IEnumerator NestedRoutine(IEnumerator inner)
+    {
+        while (true)
+        {
+            bool hasNext = false;
+            bool failed = false;
+            object current = null;
+            try
+            {
+                hasNext = inner.MoveNext();
+                if (hasNext)
+                {
+                    current = inner.Current;
+                }
+            }
+            catch (System.Exception ex)
+            {
+                failed = true;
+                Debug.LogError($"GameLoader: loading step failed, waiting for automatic restart. {ex}");
+            }
+
+            if (failed)
+            {
+                while (true)
+                {
+                    yield return null;
+                }
+            }
+
+            if (!hasNext)
+            {
+                yield break;
+            }
+
+            yield return current;
+        }
+    }
+
+    /// <summary>Watches loading progress; if it stalls past the timeout, restarts the load automatically.</summary>
+    private IEnumerator StallWatchdogRoutine()
+    {
+        while (true)
+        {
+            yield return new WaitForSecondsRealtime(1f);
+
+            if (IsGameplayStarted)
+            {
+                yield break;
+            }
+
+            if (Time.realtimeSinceStartup - lastProgressRealtime > LoadStallTimeoutSeconds)
+            {
+                RestartLoad();
+                yield break;
+            }
+        }
+    }
+
+    private void RestartLoad()
+    {
+        if (loadRetryCount >= MaxLoadRetries)
+        {
+            Debug.LogError("GameLoader: loading failed after the maximum number of automatic restarts. Please restart the game.");
+            return;
+        }
+
+        loadRetryCount++;
+        Debug.LogWarning($"GameLoader: loading stalled. Automatic restart {loadRetryCount}/{MaxLoadRetries}.");
+        PrepareForSceneReload();
+        SceneManager.LoadScene(GameConstants.SampleSceneName);
+    }
+
     private void UpdateProgress(float normalizedProgress, string phaseLabel, string detailText)
     {
+        lastProgressRealtime = Time.realtimeSinceStartup;
         if (menuController != null)
         {
             menuController.SetLoadingProgress(normalizedProgress, phaseLabel, detailText);
