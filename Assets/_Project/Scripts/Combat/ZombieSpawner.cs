@@ -570,9 +570,17 @@ public class ZombieSpawner : MonoBehaviour
         }
 
         // Never spawn over water, on the water surface, or submerged ground.
-        if (FloodedGroundsBackground.TryGetWaterSurfaceAt(groundPos, out _))
+        // TryGetWaterSurfaceAt matches X/Z across the entire water plane (including under dry land),
+        // so verify the point or terrain beneath it is actually at or below the water level.
+        if (FloodedGroundsBackground.TryGetWaterSurfaceAt(groundPos, out float waterY))
         {
-            return false;
+            bool onOrBelowWater = groundPos.y < waterY + 0.45f;
+            bool overSubmergedTerrain = Terrain.activeTerrain != null &&
+                                        FloodedGroundsBackground.SampleTerrainHeightAt(groundPos) < waterY + 0.45f;
+            if (onOrBelowWater || overSubmergedTerrain)
+            {
+                return false;
+            }
         }
 
         // Land only: reject points on roofs, bridges or other raised surfaces (no sky spawns).
