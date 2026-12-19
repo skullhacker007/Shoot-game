@@ -215,7 +215,9 @@ public class Bullet : MonoBehaviour
             hit.rigidbody.AddForceAtPosition(velocity.normalized * 6f, hit.point, ForceMode.Impulse);
         }
 
-        GameAudio.PlayBulletImpact(hit.point, hitEnemy);
+        // Zombie bodies always get the flesh impact, even when already dead and collapsing, so they never sound like metal.
+        bool hitZombie = hitEnemy || hit.collider.GetComponentInParent<ZombieAI>() != null;
+        GameAudio.PlayBulletImpact(hit.point, hitZombie);
         SpawnImpactSpark(hit.point, hit.normal);
         ReturnToPool();
     }

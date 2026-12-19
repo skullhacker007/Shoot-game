@@ -44,9 +44,6 @@ public class PlayerHUD : MonoBehaviour
     private TextMeshProUGUI gameOverSubText;
     private TextMeshProUGUI sensValueText;
     private TextMeshProUGUI volValueText;
-    private TextMeshProUGUI pauseWaveText;
-    private TextMeshProUGUI pauseKillsText;
-    private TextMeshProUGUI pauseHealthText;
     private Slider sensSlider;
     private Slider volSlider;
     private CanvasGroup pauseCanvasGroup;
@@ -82,7 +79,6 @@ public class PlayerHUD : MonoBehaviour
     private Sprite pauseBorderSprite;
     private Sprite pausePillSprite;
     private Sprite pauseCircleSprite;
-    private Sprite pausePlaySprite;
     private Sprite pauseRestartSprite;
     private Sprite pauseExitSprite;
     private Sprite pauseAimSprite;
@@ -143,7 +139,6 @@ public class PlayerHUD : MonoBehaviour
         HudSpriteFactory.DestroySprite(pauseBorderSprite);
         HudSpriteFactory.DestroySprite(pausePillSprite);
         HudSpriteFactory.DestroySprite(pauseCircleSprite);
-        HudSpriteFactory.DestroySprite(pausePlaySprite);
         HudSpriteFactory.DestroySprite(pauseRestartSprite);
         HudSpriteFactory.DestroySprite(pauseExitSprite);
         HudSpriteFactory.DestroySprite(pauseAimSprite);
@@ -610,22 +605,6 @@ public class PlayerHUD : MonoBehaviour
         {
             volValueText.text = $"{Mathf.RoundToInt(GameSettings.MasterVolume * 100f)}%";
         }
-        if (pauseWaveText != null)
-        {
-            pauseWaveText.text = ZombieSpawner.CurrentWave.ToString();
-        }
-        if (pauseKillsText != null)
-        {
-            pauseKillsText.text = ZombieSpawner.SessionKillCount.ToString();
-        }
-        if (pauseHealthText != null)
-        {
-            float ratio = boundHealth != null && boundHealth.MaxHealth > 0f
-                ? Mathf.Clamp01(boundHealth.CurrentHealth / boundHealth.MaxHealth)
-                : targetHealthRatio;
-            pauseHealthText.text = $"{Mathf.RoundToInt(ratio * 100f)}%";
-            pauseHealthText.color = ratio > 0.55f ? HealthyBarColor : (ratio > 0.25f ? CautionBarColor : CriticalBarColor);
-        }
     }
 
     private void BuildPauseMenu(Transform canvasParent)
@@ -634,7 +613,6 @@ public class PlayerHUD : MonoBehaviour
         pauseBorderSprite = HudSpriteFactory.CreateRoundedRectSprite("PausePanelBorder", 128, 18f, 1.5f, true);
         pausePillSprite = HudSpriteFactory.CreateRoundedRectSprite("PausePill", 64, 28f, 0f, false);
         pauseCircleSprite = HudSpriteFactory.CreateCircleSprite("PauseCircle", 64);
-        pausePlaySprite = HudSpriteFactory.CreatePlayIconSprite();
         pauseRestartSprite = HudSpriteFactory.CreateRestartIconSprite();
         pauseExitSprite = HudSpriteFactory.CreateExitIconSprite();
         pauseAimSprite = HudSpriteFactory.CreateAimIconSprite();
@@ -642,14 +620,11 @@ public class PlayerHUD : MonoBehaviour
         pauseVignetteTexture = HudSpriteFactory.BuildPauseVignetteTexture();
 
         Color obsidianGlass = new Color(0.047f, 0.059f, 0.078f, 0.94f);
-        Color subtleTile = new Color(1f, 1f, 1f, 0.04f);
         Color hairline = new Color(1f, 1f, 1f, 0.11f);
         Color softHairline = new Color(1f, 1f, 1f, 0.065f);
         Color amber = new Color(0.94f, 0.66f, 0.19f, 1f);
         Color inkLight = new Color(0.95f, 0.96f, 0.98f, 1f);
         Color inkSecondary = new Color(0.66f, 0.71f, 0.78f, 1f);
-        Color inkMuted = new Color(0.46f, 0.52f, 0.60f, 0.85f);
-
         // Full-screen atmospheric vignette backdrop
         pausePanel = new GameObject("PausePanel", typeof(RectTransform), typeof(RawImage), typeof(CanvasGroup));
         pausePanel.transform.SetParent(canvasParent, false);
@@ -661,8 +636,8 @@ public class PlayerHUD : MonoBehaviour
         pauseCanvasGroup = pausePanel.GetComponent<CanvasGroup>();
         pauseCanvasGroup.alpha = 1f;
 
-        const float cardWidth = 500f;
-        const float cardHeight = 560f;
+        const float cardWidth = 440f;
+        const float cardHeight = 364f;
         const float padX = 36f;
         const float innerWidth = cardWidth - padX * 2f;
 
@@ -701,66 +676,44 @@ public class PlayerHUD : MonoBehaviour
         // Top glass specular edge highlight
         CreateHorizontalDivider(pauseCardRect, "TopHighlight", -1f, innerWidth + 16f, new Color(1f, 1f, 1f, 0.16f));
 
-        // Left-aligned modern header: status dot + eyebrow + oversized condensed title
-        GameObject dotObj = new GameObject("StatusDot", typeof(RectTransform), typeof(Image));
-        dotObj.transform.SetParent(pauseCardRect, false);
-        RectTransform dotRect = dotObj.GetComponent<RectTransform>();
-        dotRect.anchorMin = new Vector2(0f, 1f);
-        dotRect.anchorMax = new Vector2(0f, 1f);
-        dotRect.pivot = new Vector2(0f, 0.5f);
-        dotRect.anchoredPosition = new Vector2(padX, -35f);
-        dotRect.sizeDelta = new Vector2(7f, 7f);
-        Image dotImg = dotObj.GetComponent<Image>();
-        dotImg.sprite = pauseCircleSprite;
-        dotImg.color = amber;
-        dotImg.raycastTarget = false;
-
-        var eyebrow = CreateText(pauseCardRect, "PauseEyebrow", 11f, new Vector2(0f, 1f), new Vector2(padX + 15f, -26f), new Vector2(240f, 18f), TextAlignmentOptions.MidlineLeft);
-        eyebrow.text = "SESSION PAUSED";
-        eyebrow.characterSpacing = 4f;
-        eyebrow.color = amber;
-
-        var title = CreateText(pauseCardRect, "PauseTitle", 54f, new Vector2(0f, 1f), new Vector2(padX, -42f), new Vector2(300f, 60f), TextAlignmentOptions.MidlineLeft);
+        var title = CreateText(pauseCardRect, "PauseTitle", 22f, new Vector2(0f, 1f), new Vector2(padX, -24f), new Vector2(240f, 30f), TextAlignmentOptions.MidlineLeft);
         if (displayFont != null) title.font = displayFont;
         title.text = "PAUSED";
-        title.characterSpacing = 5f;
+        title.characterSpacing = 4f;
         title.color = inkLight;
         title.outlineWidth = 0f;
 
-        // Right-aligned ESC keycap hint
-        GameObject keycapObj = new GameObject("EscKeycap", typeof(RectTransform), typeof(Image));
-        keycapObj.transform.SetParent(pauseCardRect, false);
-        RectTransform keycapRect = keycapObj.GetComponent<RectTransform>();
-        keycapRect.anchorMin = new Vector2(1f, 1f);
-        keycapRect.anchorMax = new Vector2(1f, 1f);
-        keycapRect.pivot = new Vector2(1f, 1f);
-        keycapRect.anchoredPosition = new Vector2(-padX, -46f);
-        keycapRect.sizeDelta = new Vector2(54f, 26f);
-        Image keycapImg = keycapObj.GetComponent<Image>();
-        keycapImg.sprite = pausePillSprite;
-        keycapImg.type = Image.Type.Sliced;
-        keycapImg.color = new Color(1f, 1f, 1f, 0.08f);
-        keycapImg.raycastTarget = false;
-        var keycapText = CreateText(keycapRect, "Text", 11f, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54f, 26f), TextAlignmentOptions.Center);
-        keycapText.text = "ESC";
-        keycapText.characterSpacing = 2f;
-        keycapText.color = inkLight;
-        keycapText.outlineWidth = 0f;
+        // Close button (X) - returns to game
+        GameObject closeObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        closeObj.transform.SetParent(pauseCardRect, false);
+        RectTransform closeRect = closeObj.GetComponent<RectTransform>();
+        closeRect.anchorMin = new Vector2(1f, 1f);
+        closeRect.anchorMax = new Vector2(1f, 1f);
+        closeRect.pivot = new Vector2(1f, 1f);
+        closeRect.anchoredPosition = new Vector2(-18f, -16f);
+        closeRect.sizeDelta = new Vector2(32f, 32f);
+        Image closeBg = closeObj.GetComponent<Image>();
+        closeBg.sprite = pauseCircleSprite;
+        closeBg.color = Color.white;
+        closeBg.raycastTarget = true;
+        Button closeBtn = closeObj.GetComponent<Button>();
+        closeBtn.targetGraphic = closeBg;
+        closeBtn.transition = Selectable.Transition.ColorTint;
+        ColorBlock closeColors = closeBtn.colors;
+        closeColors.normalColor = new Color(1f, 1f, 1f, 0.06f);
+        closeColors.highlightedColor = new Color(1f, 1f, 1f, 0.16f);
+        closeColors.pressedColor = new Color(1f, 1f, 1f, 0.26f);
+        closeColors.selectedColor = closeColors.highlightedColor;
+        closeColors.fadeDuration = 0.08f;
+        closeBtn.colors = closeColors;
+        closeBtn.onClick.AddListener(() => SetPaused(false));
 
-        var keycapHint = CreateText(pauseCardRect, "EscCaption", 10f, new Vector2(1f, 1f), new Vector2(-padX, -76f), new Vector2(72f, 14f), TextAlignmentOptions.MidlineRight);
-        keycapHint.text = "RESUME";
-        keycapHint.characterSpacing = 2f;
-        keycapHint.color = inkMuted;
-        keycapHint.outlineWidth = 0f;
+        var closeText = CreateText(closeRect, "X", 14f, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(32f, 32f), TextAlignmentOptions.Center);
+        closeText.text = "X";
+        closeText.color = inkSecondary;
+        closeText.outlineWidth = 0f;
 
-        // Compact 3-tile live session stats strip
-        const float statGap = 10f;
-        float tileW = (innerWidth - statGap * 2f) / 3f;
-        pauseWaveText = CreatePauseStatTile(pauseCardRect, "StatWave", padX, -114f, tileW, "WAVE", "1", amber, subtleTile, softHairline);
-        pauseKillsText = CreatePauseStatTile(pauseCardRect, "StatKills", padX + tileW + statGap, -114f, tileW, "KILLS", "0", inkLight, subtleTile, softHairline);
-        pauseHealthText = CreatePauseStatTile(pauseCardRect, "StatHealth", padX + (tileW + statGap) * 2f, -114f, tileW, "HEALTH", "100%", HealthyBarColor, subtleTile, softHairline);
-
-        CreateHorizontalDivider(pauseCardRect, "DividerTop", -184f, innerWidth, hairline);
+        CreateHorizontalDivider(pauseCardRect, "DividerTop", -64f, innerWidth, hairline);
 
         // Settings section (borderless, razor-slim modern sliders)
         sensSlider = CreatePauseSettingSlider(
@@ -768,7 +721,7 @@ public class PlayerHUD : MonoBehaviour
             "Mouse Sensitivity",
             pauseAimSprite,
             padX,
-            -200f,
+            -84f,
             innerWidth,
             GameSettings.MinSensitivity,
             GameSettings.MaxSensitivity,
@@ -784,14 +737,12 @@ public class PlayerHUD : MonoBehaviour
             });
         sensValueText.text = GameSettings.MouseSensitivity.ToString("0.00");
 
-        CreateHorizontalDivider(pauseCardRect, "DividerMid", -262f, innerWidth, softHairline);
-
         volSlider = CreatePauseSettingSlider(
             pauseCardRect,
             "Master Volume",
             pauseVolSprite,
             padX,
-            -276f,
+            -150f,
             innerWidth,
             0f,
             1f,
@@ -807,32 +758,15 @@ public class PlayerHUD : MonoBehaviour
             });
         volValueText.text = $"{Mathf.RoundToInt(GameSettings.MasterVolume * 100f)}%";
 
-        CreateHorizontalDivider(pauseCardRect, "DividerButtons", -340f, innerWidth, hairline);
+        CreateHorizontalDivider(pauseCardRect, "DividerButtons", -222f, innerWidth, hairline);
 
         // Modern AAA typographic button hierarchy
-        CreatePauseMenuButton(
-            pauseCardRect,
-            "ResumeBtn",
-            "RESUME",
-            pausePlaySprite,
-            -356f,
-            innerWidth,
-            52f,
-            new Color(0.93f, 0.95f, 0.97f, 1f),
-            new Color(1f, 1f, 1f, 1f),
-            new Color(0.80f, 0.84f, 0.88f, 1f),
-            new Color(1f, 1f, 1f, 0.35f),
-            new Color(0.05f, 0.07f, 0.10f, 1f),
-            new Color(0.05f, 0.07f, 0.10f, 1f),
-            () => SetPaused(false),
-            rightBadge: "ESC");
-
         CreatePauseMenuButton(
             pauseCardRect,
             "RestartBtn",
             "RESTART MATCH",
             pauseRestartSprite,
-            -420f,
+            -240f,
             innerWidth,
             46f,
             new Color(1f, 1f, 1f, 0.06f),
@@ -848,7 +782,7 @@ public class PlayerHUD : MonoBehaviour
             "MenuBtn",
             "MAIN MENU",
             pauseExitSprite,
-            -476f,
+            -298f,
             innerWidth,
             46f,
             new Color(0.86f, 0.20f, 0.19f, 0.11f),
@@ -859,46 +793,7 @@ public class PlayerHUD : MonoBehaviour
             new Color(0.95f, 0.38f, 0.34f, 1f),
             ReturnToMainMenu);
 
-        // Minimal footer
-        var footer = CreateText(pauseCardRect, "PauseFooter", 10f, new Vector2(0.5f, 1f), new Vector2(0f, -533f), new Vector2(innerWidth, 16f), TextAlignmentOptions.Center);
-        footer.text = "SETTINGS SAVE AUTOMATICALLY";
-        footer.characterSpacing = 3f;
-        footer.color = inkMuted;
-        footer.outlineWidth = 0f;
-
         pausePanel.SetActive(false);
-    }
-
-    private TextMeshProUGUI CreatePauseStatTile(Transform parent, string name, float xLeft, float yTop, float width, string labelStr, string initialVal, Color valueColor, Color bgColor, Color borderColor)
-    {
-        GameObject tileObj = new GameObject(name, typeof(RectTransform), typeof(Image));
-        tileObj.transform.SetParent(parent, false);
-        RectTransform tr = tileObj.GetComponent<RectTransform>();
-        tr.anchorMin = new Vector2(0f, 1f);
-        tr.anchorMax = new Vector2(0f, 1f);
-        tr.pivot = new Vector2(0f, 1f);
-        tr.anchoredPosition = new Vector2(xLeft, yTop);
-        tr.sizeDelta = new Vector2(width, 54f);
-        Image bg = tileObj.GetComponent<Image>();
-        bg.sprite = pausePillSprite;
-        bg.type = Image.Type.Sliced;
-        bg.color = bgColor;
-        bg.raycastTarget = false;
-        CreateSlicedBorder(tr, "Border", pauseBorderSprite, borderColor);
-
-        var label = CreateText(tr, "Label", 10f, new Vector2(0.5f, 1f), new Vector2(0f, -9f), new Vector2(width - 12f, 14f), TextAlignmentOptions.Center);
-        label.text = labelStr;
-        label.characterSpacing = 2.5f;
-        label.color = new Color(0.58f, 0.64f, 0.72f, 1f);
-        label.outlineWidth = 0f;
-
-        var val = CreateText(tr, "Value", 20f, new Vector2(0.5f, 0f), new Vector2(0f, 7f), new Vector2(width - 12f, 26f), TextAlignmentOptions.Center);
-        if (displayFont != null) val.font = displayFont;
-        val.text = initialVal;
-        val.characterSpacing = 1f;
-        val.color = valueColor;
-        val.outlineWidth = 0f;
-        return val;
     }
 
     private Slider CreatePauseSettingSlider(

@@ -111,8 +111,7 @@ public class GameAudio : MonoBehaviour
 
     public static void PlayEmptyClick(Vector3 position)
     {
-        EnsureInstance();
-        instance.PlayClipAt(GetOrCreateClip("empty_click"), position, 0.45f, Random.Range(0.95f, 1.05f), 0.5f, 10f, priority: 8);
+        // Trigger-pull click disabled: pulling the trigger on an empty magazine plays no sound.
     }
 
     public static void PlayReload(Vector3 position)
@@ -372,7 +371,7 @@ public class GameAudio : MonoBehaviour
             "zombie_hit" => BuildVoiceClip(key, VoiceProfile.Grunt),
             "zombie_death" => BuildVoiceClip(key, VoiceProfile.Death),
             "water_splash" => BuildWaterClip(key, 0.45f, true),
-            "water_stroke" => BuildWaterClip(key, 0.28f, false),
+            "water_stroke" => BuildSwimStrokeClip(key, 1.4f),
             _ => null,
         };
 
@@ -704,6 +703,47 @@ public class GameAudio : MonoBehaviour
             data[i] = Mathf.Clamp((thud + edge + lp * 0.55f) * env, -0.95f, 0.95f);
         }
 
+        return CreateClip(name, data);
+    }
+
+    /// <summary>
+    /// Gentle floating water while swimming: a soft, slowly bobbing low wash with no strokes or bubbles.
+    /// Clips overlap when retriggered, so it reads as one continuous floating sound.
+    /// </summary>
+    private static AudioClip BuildSwimStrokeClip(string name, float duration)
+    {
+        int count = Mathf.Max(1, Mathf.RoundToInt(SampleRate * duration));
+        float[] data = new float[count];
+        System.Random rng = new System.Random(name.GetHashCode());
+
+        Biquad lowCut = new Biquad();
+        lowCut.SetHighPass(120f, 0.7f);
+        Biquad lowPass = new Biquad();
+        lowPass.SetLowPass(900f, 0.7f);
+
+        float brown = 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float norm = i / (float)count;
+            float t = i / (float)SampleRate;
+            float white = RandSigned(rng);
+
+            // Brown-ish noise gives the deep, soft rumble of water under the body.
+            brown = Mathf.Clamp(brown * 0.995f + white * 0.05f, -1f, 1f);
+            float water = lowPass.Run(lowCut.Run(brown));
+
+            // Slow bob, rising and falling about every 0.7 seconds.
+            float bob = 0.75f + 0.25f * Mathf.Sin(TwoPi * t / 0.7f);
+
+            // Soft edges so retriggered copies blend without clicks.
+            float env = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(norm / 0.3f))
+                      * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((1f - norm) / 0.3f));
+
+            data[i] = Mathf.Clamp(water * bob * env, -0.9f, 0.9f);
+        }
+
+        Normalize(data, 0.5f);
         return CreateClip(name, data);
     }
 
