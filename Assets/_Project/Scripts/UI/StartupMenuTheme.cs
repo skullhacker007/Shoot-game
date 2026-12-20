@@ -10,6 +10,7 @@ using UnityEngine;
 /// </summary>
 public sealed class StartupMenuTheme : IDisposable
 {
+    private const string HeroFontResourcePath = "Fonts & Materials/Anton SDF";
     private const string DisplayFontResourcePath = "Fonts & Materials/Oswald Bold SDF";
     private const string BodyFontResourcePath = "Fonts & Materials/Roboto-Bold SDF";
 
@@ -40,6 +41,7 @@ public sealed class StartupMenuTheme : IDisposable
     public static readonly Color TextMuted = new Color(0.42f, 0.47f, 0.54f, 1f);
     public static readonly Color TextDisabled = new Color(0.36f, 0.40f, 0.46f, 1f);
 
+    public TMP_FontAsset HeroFont { get; }
     public TMP_FontAsset DisplayFont { get; }
     public TMP_FontAsset BodyFont { get; }
 
@@ -54,10 +56,18 @@ public sealed class StartupMenuTheme : IDisposable
     public Sprite PlayChevronIcon { get; }
     public Sprite BackChevronIcon { get; }
     public Sprite LoadingReticleIcon { get; }
+    public Sprite ClawSlashIcon { get; }
+    public Sprite BiohazardIcon { get; }
+    public Sprite ExitDoorIcon { get; }
+    public Sprite CheckIcon { get; }
+    public Sprite RadioTowerIcon { get; }
+    public Sprite CrosshairIcon { get; }
 
     public Texture2D PosterScrimTexture { get; }
     public Texture2D RadialVignetteTexture { get; }
     public Texture2D ProgressFillTexture { get; }
+    public Texture2D CrimsonButtonTexture { get; }
+    public Texture2D SoloCardAmberGlowTexture { get; }
 
     private readonly List<UnityEngine.Object> ownedAssets = new List<UnityEngine.Object>();
 
@@ -66,6 +76,9 @@ public sealed class StartupMenuTheme : IDisposable
         DisplayFont = Resources.Load<TMP_FontAsset>(DisplayFontResourcePath)
             ?? Resources.Load<TMP_FontAsset>(BodyFontResourcePath)
             ?? TMP_Settings.defaultFontAsset;
+
+        HeroFont = Resources.Load<TMP_FontAsset>(HeroFontResourcePath)
+            ?? DisplayFont;
 
         BodyFont = Resources.Load<TMP_FontAsset>(BodyFontResourcePath)
             ?? TMP_Settings.defaultFontAsset
@@ -82,10 +95,18 @@ public sealed class StartupMenuTheme : IDisposable
         PlayChevronIcon = BuildIconSprite("IconPlayChevron", 64, EvaluatePlayChevronIcon);
         BackChevronIcon = BuildIconSprite("IconBackChevron", 64, EvaluateBackChevronIcon);
         LoadingReticleIcon = BuildIconSprite("IconLoadingReticle", 128, EvaluateLoadingReticleIcon);
+        ClawSlashIcon = BuildIconSprite("IconClawSlash", 128, EvaluateClawSlashIcon);
+        BiohazardIcon = BuildIconSprite("IconBiohazard", 96, EvaluateBiohazardIcon);
+        ExitDoorIcon = BuildIconSprite("IconExitDoor", 64, EvaluateExitDoorIcon);
+        CheckIcon = BuildIconSprite("IconCheck", 64, EvaluateCheckIcon);
+        RadioTowerIcon = BuildIconSprite("IconRadioTower", 64, EvaluateRadioTowerIcon);
+        CrosshairIcon = BuildIconSprite("IconCrosshair", 64, EvaluateCrosshairIcon);
 
         PosterScrimTexture = BuildPosterScrimTexture(512, 256);
         RadialVignetteTexture = BuildRadialVignetteTexture(256, 256);
         ProgressFillTexture = BuildProgressGradientTexture(256, 8);
+        CrimsonButtonTexture = BuildCrimsonButtonTexture(64, 64);
+        SoloCardAmberGlowTexture = BuildSoloCardGlowTexture(256, 128);
     }
 
     public void Dispose()
@@ -279,6 +300,71 @@ public sealed class StartupMenuTheme : IDisposable
         return tex;
     }
 
+    private Texture2D BuildCrimsonButtonTexture(int width, int height)
+    {
+        Texture2D tex = Track(new Texture2D(width, height, TextureFormat.RGBA32, false)
+        {
+            name = "CrimsonButtonGradientTex",
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp,
+        });
+
+        Color32[] pixels = new Color32[width * height];
+        Color topColor = new Color(0.92f, 0.24f, 0.20f, 1f);
+        Color bottomColor = new Color(0.58f, 0.11f, 0.10f, 1f);
+
+        for (int py = 0; py < height; py++)
+        {
+            float v = (py + 0.5f) / height;
+            Color row = Color.Lerp(bottomColor, topColor, Mathf.SmoothStep(0f, 1f, v));
+            if (v > 0.88f)
+            {
+                row = Color.Lerp(row, new Color(1f, 0.56f, 0.48f, 1f), (v - 0.88f) * 2.5f);
+            }
+            Color32 c32 = row;
+            for (int px = 0; px < width; px++)
+            {
+                pixels[py * width + px] = c32;
+            }
+        }
+
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
+    private Texture2D BuildSoloCardGlowTexture(int width, int height)
+    {
+        Texture2D tex = Track(new Texture2D(width, height, TextureFormat.RGBA32, false)
+        {
+            name = "SoloCardAmberGlowTex",
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp,
+        });
+
+        Color32[] pixels = new Color32[width * height];
+        for (int py = 0; py < height; py++)
+        {
+            float v = (py + 0.5f) / height;
+            for (int px = 0; px < width; px++)
+            {
+                float u = (px + 0.5f) / width;
+                float dist = Vector2.Distance(new Vector2(u * 1.15f, v * 0.9f), new Vector2(0.16f, 0.50f));
+                float glow = Mathf.Exp(-dist * 3.1f);
+                float leftDark = Mathf.Lerp(0.92f, 0.96f, u);
+                Color baseCol = new Color(0.055f, 0.072f, 0.095f, leftDark);
+                Color amber = new Color(0.94f, 0.62f, 0.14f, 0.85f);
+                Color c = Color.Lerp(baseCol, amber, glow * 0.58f);
+                c.a = Mathf.Clamp01(Mathf.Lerp(0.92f, 0.78f, u) + glow * 0.12f);
+                pixels[py * width + px] = c;
+            }
+        }
+
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
     private static float EvaluateSinglePlayerIcon(float x, float y)
     {
         // Outer tactical frame ring with cardinal notches
@@ -372,6 +458,88 @@ public sealed class StartupMenuTheme : IDisposable
         float innerRing = Mathf.Abs(Vector2.Distance(new Vector2(x, y), Vector2.zero) - 0.48f) - 0.028f;
         float dot = Vector2.Distance(new Vector2(x, y), Vector2.zero) - 0.09f;
         return Mathf.Min(outerRing, Mathf.Min(innerRing, dot));
+    }
+
+    private static float EvaluateClawSlashIcon(float x, float y)
+    {
+        float s1 = SignedTaperedSlash(x, y, new Vector2(-0.70f, -0.58f), new Vector2(-0.18f, 0.72f), 0.075f);
+        float s2 = SignedTaperedSlash(x, y, new Vector2(-0.28f, -0.78f), new Vector2(0.32f, 0.82f), 0.095f);
+        float s3 = SignedTaperedSlash(x, y, new Vector2(0.24f, -0.66f), new Vector2(0.76f, 0.56f), 0.072f);
+        return Mathf.Min(s1, Mathf.Min(s2, s3));
+    }
+
+    private static float SignedTaperedSlash(float x, float y, Vector2 a, Vector2 b, float maxHalfWidth)
+    {
+        Vector2 pa = new Vector2(x, y) - a;
+        Vector2 ba = b - a;
+        float h = Mathf.Clamp01(Vector2.Dot(pa, ba) / Mathf.Max(1e-6f, Vector2.Dot(ba, ba)));
+        float taper = Mathf.Sin(h * Mathf.PI);
+        float r = maxHalfWidth * taper;
+        return (pa - ba * h).magnitude - r;
+    }
+
+    private static float EvaluateBiohazardIcon(float x, float y)
+    {
+        float d = 10f;
+        Vector2 p = new Vector2(x, y);
+        for (int i = 0; i < 3; i++)
+        {
+            float ang = Mathf.PI * 0.5f + i * (Mathf.PI * 2f / 3f);
+            Vector2 outerC = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 0.42f;
+            Vector2 innerC = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 0.56f;
+            float lobe = Vector2.Distance(p, outerC) - 0.36f;
+            float cutout = Vector2.Distance(p, innerC) - 0.28f;
+            float crescent = Mathf.Max(lobe, -cutout);
+            d = Mathf.Min(d, crescent);
+        }
+        float centerRing = Mathf.Abs(p.magnitude - 0.26f) - 0.055f;
+        float centerHole = p.magnitude - 0.14f;
+        d = Mathf.Max(Mathf.Min(d, centerRing), -centerHole);
+        return d;
+    }
+
+    private static float EvaluateExitDoorIcon(float x, float y)
+    {
+        float frame = Mathf.Max(SignedBox(x + 0.16f, y, 0.52f, 0.68f, 0.08f), -SignedBox(x + 0.16f, y, 0.38f, 0.54f, 0.04f));
+        float openCut = SignedBox(x - 0.36f, y, 0.18f, 0.34f, 0f);
+        frame = Mathf.Max(frame, -openCut);
+        float shaft = SignedCapsule(x, y, new Vector2(-0.08f, 0f), new Vector2(0.58f, 0f), 0.075f);
+        float tipTop = SignedCapsule(x, y, new Vector2(0.32f, 0.26f), new Vector2(0.62f, 0f), 0.075f);
+        float tipBot = SignedCapsule(x, y, new Vector2(0.32f, -0.26f), new Vector2(0.62f, 0f), 0.075f);
+        return Mathf.Min(frame, Mathf.Min(shaft, Mathf.Min(tipTop, tipBot)));
+    }
+
+    private static float EvaluateCheckIcon(float x, float y)
+    {
+        float a = SignedCapsule(x, y, new Vector2(-0.56f, 0.02f), new Vector2(-0.14f, -0.40f), 0.13f);
+        float b = SignedCapsule(x, y, new Vector2(-0.14f, -0.40f), new Vector2(0.58f, 0.44f), 0.13f);
+        return Mathf.Min(a, b);
+    }
+
+    private static float EvaluateRadioTowerIcon(float x, float y)
+    {
+        Vector2 p = new Vector2(x, y);
+        float center = Vector2.Distance(p, new Vector2(0f, 0.18f)) - 0.11f;
+        float legL = SignedCapsule(x, y, new Vector2(0f, 0.18f), new Vector2(-0.32f, -0.72f), 0.055f);
+        float legR = SignedCapsule(x, y, new Vector2(0f, 0.18f), new Vector2(0.32f, -0.72f), 0.055f);
+        float bar = SignedCapsule(x, y, new Vector2(-0.18f, -0.34f), new Vector2(0.18f, -0.34f), 0.045f);
+        float wave1 = Mathf.Abs(Vector2.Distance(p, new Vector2(0f, 0.18f)) - 0.36f) - 0.045f;
+        float wave2 = Mathf.Abs(Vector2.Distance(p, new Vector2(0f, 0.18f)) - 0.62f) - 0.045f;
+        float sideCut = -(Mathf.Abs(x) - 0.16f);
+        float topCut = -(y + 0.14f);
+        float waves = Mathf.Max(Mathf.Min(wave1, wave2), Mathf.Max(sideCut, topCut));
+        return Mathf.Min(Mathf.Min(center, waves), Mathf.Min(legL, Mathf.Min(legR, bar)));
+    }
+
+    private static float EvaluateCrosshairIcon(float x, float y)
+    {
+        float ring = Mathf.Abs(Vector2.Distance(new Vector2(x, y), Vector2.zero) - 0.54f) - 0.06f;
+        float tickT = SignedCapsule(x, y, new Vector2(0f, 0.36f), new Vector2(0f, 0.80f), 0.055f);
+        float tickB = SignedCapsule(x, y, new Vector2(0f, -0.36f), new Vector2(0f, -0.80f), 0.055f);
+        float tickL = SignedCapsule(x, y, new Vector2(-0.36f, 0f), new Vector2(-0.80f, 0f), 0.055f);
+        float tickR = SignedCapsule(x, y, new Vector2(0.36f, 0f), new Vector2(0.80f, 0f), 0.055f);
+        float dot = Vector2.Distance(new Vector2(x, y), Vector2.zero) - 0.11f;
+        return Mathf.Min(Mathf.Min(ring, dot), Mathf.Min(Mathf.Min(tickT, tickB), Mathf.Min(tickL, tickR)));
     }
 
     private static float SignedBox(float x, float y, float halfW, float halfH, float radius)

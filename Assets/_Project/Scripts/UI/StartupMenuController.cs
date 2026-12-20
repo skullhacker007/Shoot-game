@@ -24,6 +24,7 @@ public class StartupMenuController : MonoBehaviour
 
     private const string PosterResourcePath = GameConstants.PosterResourcePath;
     private const string BackdropResourcePath = GameConstants.BackdropResourcePath;
+    private const string TitleLogoResourcePath = "UI/ZombieHunterTitle";
     private const string MenuMusicResourcePath = "Audio/twd";
     private const float MenuMusicVolume = 0.18f;
     private const float PageTransitionDuration = 0.28f;
@@ -44,6 +45,7 @@ public class StartupMenuController : MonoBehaviour
 
     private Texture2D posterTexture;
     private Texture2D backdropTexture;
+    private Texture2D titleLogoTexture;
     private bool posterTextureFromResources;
     private bool backdropTextureFromResources;
 
@@ -63,6 +65,7 @@ public class StartupMenuController : MonoBehaviour
     private UnityEngine.UI.Image playerNameBoxBorder;
     private TextMeshProUGUI nameValidationText;
     private TextMeshProUGUI deploymentSummaryText;
+    private TextMeshProUGUI deploymentModeSummaryText;
 
     private UnityEngine.UI.Button playNowButton;
     private UnityEngine.UI.Button exitButton;
@@ -73,9 +76,41 @@ public class StartupMenuController : MonoBehaviour
 
     private UnityEngine.UI.Image singlePlayerBg;
     private UnityEngine.UI.Image singlePlayerBorder;
-    private UnityEngine.UI.Image singlePlayerAccentBar;
+    private UnityEngine.UI.Image singlePlayerSelectedBadgeBg;
+    private UnityEngine.UI.Image singlePlayerSelectedBadgeIcon;
     private UnityEngine.UI.Image singlePlayerIcon;
+    private RectTransform singlePlayerIconRect;
     private TextMeshProUGUI singlePlayerFooterText;
+
+    // Animated 3D hero title & creative atmospheric elements (Pages 1 & 2)
+    private RectTransform title3DRigRect;
+    private RawImage titleLogoFaceImage;
+    private TextMeshProUGUI titleHunterFaceText;
+    private RectTransform posterClawSlashRect;
+    private UnityEngine.UI.Image posterClawSlashImage;
+    private UnityEngine.UI.Image posterBiohazardImage;
+    private RectTransform posterAccentRuleFillRect;
+    private RectTransform headerClawSlashRect;
+    private UnityEngine.UI.Image headerClawSlashImage;
+    private RectTransform modeSelectAccentSweepRect;
+    private float titleCurrentPitch;
+    private float titleCurrentYaw;
+
+    private struct EmberParticle
+    {
+        public RectTransform Rect;
+        public UnityEngine.UI.Image Image;
+        public float Speed;
+        public float DriftAmp;
+        public float DriftFreq;
+        public float Phase;
+        public float BaseX;
+        public float BaseAlpha;
+        public Color BaseColor;
+    }
+
+    private EmberParticle[] posterEmbers;
+    private EmberParticle[] modeSelectEmbers;
 
     private TextMeshProUGUI loadingTitleText;
     private TextMeshProUGUI loadingModeBadgeText;
@@ -270,6 +305,7 @@ public class StartupMenuController : MonoBehaviour
         posterTexture = null;
         DestroyFallbackTexture(backdropTexture, backdropTextureFromResources);
         backdropTexture = null;
+        titleLogoTexture = null;
 
         if (hoverTickClip != null)
         {
@@ -305,11 +341,10 @@ public class StartupMenuController : MonoBehaviour
         float dt = Time.unscaledDeltaTime;
         float t = Time.unscaledTime;
 
-        // Subtle atmospheric Ken Burns motion on background artwork
+        // Keep Page 1 artwork steady (no zoom in/out)
         if (posterArtRect != null && posterGroup != null && posterGroup.alpha > 0.01f)
         {
-            float scale = 1.02f + Mathf.Sin(t * 0.22f) * 0.022f;
-            posterArtRect.localScale = new Vector3(scale, scale, 1f);
+            posterArtRect.localScale = Vector3.one;
         }
 
         if (loadingArtRect != null && ((modeSelectGroup != null && modeSelectGroup.alpha > 0.01f) || (loadingGroup != null && loadingGroup.alpha > 0.01f)))
@@ -317,6 +352,9 @@ public class StartupMenuController : MonoBehaviour
             float scale = 1.03f + Mathf.Cos(t * 0.18f) * 0.02f;
             loadingArtRect.localScale = new Vector3(scale, scale, 1f);
         }
+
+        UpdatePosterCreativeAnimations(t, dt);
+        UpdateModeSelectCreativeAnimations(t, dt);
 
         // Recompute responsive clamp for Page 2 only when viewport size changes.
         if (modeSelectPanelRect != null && canvasRect != null)
@@ -327,7 +365,7 @@ public class StartupMenuController : MonoBehaviour
                 lastCanvasSize = size;
                 float availW = Mathf.Max(320f, size.x - 72f);
                 float availH = Mathf.Max(320f, size.y - 56f);
-                float fitScale = Mathf.Min(1f, Mathf.Min(availW / 1140f, availH / 740f));
+                float fitScale = Mathf.Min(1f, Mathf.Min(availW / 1180f, availH / 740f));
                 modeSelectPanelRect.localScale = new Vector3(fitScale, fitScale, 1f);
             }
         }
@@ -674,6 +712,8 @@ public class StartupMenuController : MonoBehaviour
             backdropTexture = BuildFallbackAtmosphereTexture(new Color(0.04f, 0.05f, 0.08f), new Color(0.18f, 0.12f, 0.06f));
             backdropTextureFromResources = false;
         }
+
+        titleLogoTexture = Resources.Load<Texture2D>(TitleLogoResourcePath);
     }
 
     private static Texture2D BuildFallbackAtmosphereTexture(Color sky, Color horizonGlow)
@@ -878,129 +918,189 @@ public class StartupMenuController : MonoBehaviour
         GameObject contentObj = CreateStretchObject("PosterContent", pageObj.transform);
         posterContainerRect = contentObj.GetComponent<RectTransform>();
 
-        // Left-aligned hero stack
+        // Left-aligned hero stack (clean, balanced full-width column)
         GameObject heroObj = new GameObject("HeroColumn", typeof(RectTransform));
         heroObj.transform.SetParent(posterContainerRect, false);
         RectTransform heroRect = heroObj.GetComponent<RectTransform>();
         heroRect.anchorMin = new Vector2(0f, 0.5f);
         heroRect.anchorMax = new Vector2(0f, 0.5f);
         heroRect.pivot = new Vector2(0f, 0.5f);
-        heroRect.anchoredPosition = new Vector2(96f, -18f);
-        heroRect.sizeDelta = new Vector2(680f, 520f);
+        heroRect.anchoredPosition = new Vector2(88f, 24f);
+        heroRect.sizeDelta = new Vector2(620f, 610f);
 
-        // Top eyebrow badge: crimson accent stripe + label
-        GameObject barObj = new GameObject("EyebrowStripe", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        barObj.transform.SetParent(heroRect, false);
-        RectTransform barRect = barObj.GetComponent<RectTransform>();
-        barRect.anchorMin = new Vector2(0f, 1f);
-        barRect.anchorMax = new Vector2(0f, 1f);
-        barRect.pivot = new Vector2(0f, 1f);
-        barRect.anchoredPosition = new Vector2(0f, -14f);
-        barRect.sizeDelta = new Vector2(44f, 4f);
-        UnityEngine.UI.Image barImg = barObj.GetComponent<UnityEngine.UI.Image>();
-        barImg.color = StartupMenuTheme.PrimaryCrimsonHover;
-        barImg.raycastTarget = false;
+        // Floating embers rendered cleanly behind the hero stack
+        posterEmbers = BuildEmberLayer(posterContainerRect, "PosterEmbers", 12, new Vector2(1920f, 1080f));
+        if (posterEmbers != null && posterEmbers.Length > 0 && posterEmbers[0].Rect != null)
+        {
+            posterEmbers[0].Rect.parent.SetAsFirstSibling();
+        }
 
-        TextMeshProUGUI eyebrow = CreateText(
-            heroRect,
-            "EyebrowLabel",
-            theme.BodyFont,
-            15f,
-            new Vector2(0f, 1f),
-            new Vector2(58f, -6f),
-            new Vector2(580f, 24f),
-            TextAlignmentOptions.MidlineLeft);
-        eyebrow.text = "SINGLE-PLAYER SURVIVAL GAME";
-        eyebrow.characterSpacing = 6f;
-        eyebrow.color = StartupMenuTheme.AccentAmber;
+        // Animated 3D Title Rig: distressed logo artwork with extruded 3D depth layers (falls back to 3D text)
+        GameObject rigObj = new GameObject("Title3DRig", typeof(RectTransform));
+        rigObj.transform.SetParent(heroRect, false);
+        title3DRigRect = rigObj.GetComponent<RectTransform>();
+        title3DRigRect.anchorMin = new Vector2(0f, 1f);
+        title3DRigRect.anchorMax = new Vector2(0f, 1f);
+        title3DRigRect.pivot = new Vector2(0.45f, 0.5f);
+        title3DRigRect.anchoredPosition = new Vector2(268f, -182f);
+        title3DRigRect.sizeDelta = new Vector2(610f, 384f);
 
-        // Main Hero Title: ZOMBIE HUNTER
-        TextMeshProUGUI titleTop = CreateText(
-            heroRect,
-            "TitleLine1",
+        if (titleLogoTexture != null)
+        {
+            BuildExtruded3DTitleImage(
+                title3DRigRect,
+                titleLogoTexture,
+                layers: 7,
+                stepOffset: new Vector2(-2.2f, -2.0f),
+                out titleLogoFaceImage);
+        }
+        else
+        {
+            BuildExtruded3DTitle(
+                title3DRigRect,
+                "TitleLine1",
+                "ZOMBIE",
+                fontSize: 120f,
+                anchoredPos: new Vector2(12f, -6f),
+                size: new Vector2(490f, 122f),
+                faceColor: StartupMenuTheme.TextPrimary,
+                extrudeNearColor: new Color(0.46f, 0.50f, 0.56f, 0.95f),
+                extrudeFarColor: new Color(0.06f, 0.07f, 0.09f, 0.96f),
+                layers: 7,
+                stepOffset: new Vector2(-1.8f, -1.5f),
+                out _);
+
+            if (theme.ClawSlashIcon != null)
+            {
+                GameObject slashObj = new GameObject("TitleClawSlashes", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+                slashObj.transform.SetParent(title3DRigRect, false);
+                posterClawSlashRect = slashObj.GetComponent<RectTransform>();
+                posterClawSlashRect.anchorMin = new Vector2(0f, 1f);
+                posterClawSlashRect.anchorMax = new Vector2(0f, 1f);
+                posterClawSlashRect.pivot = new Vector2(0.5f, 0.5f);
+                posterClawSlashRect.anchoredPosition = new Vector2(495f, -62f);
+                posterClawSlashRect.sizeDelta = new Vector2(74f, 78f);
+                posterClawSlashImage = slashObj.GetComponent<UnityEngine.UI.Image>();
+                posterClawSlashImage.sprite = theme.ClawSlashIcon;
+                posterClawSlashImage.color = new Color(0.95f, 0.16f, 0.13f, 0.96f);
+                posterClawSlashImage.preserveAspect = true;
+                posterClawSlashImage.raycastTarget = false;
+            }
+
+            BuildExtruded3DTitle(
+                title3DRigRect,
+                "TitleLine2",
+                "HUNTER",
+                fontSize: 128f,
+                anchoredPos: new Vector2(12f, -112f),
+                size: new Vector2(640f, 128f),
+                faceColor: new Color(0.92f, 0.18f, 0.15f, 1f),
+                extrudeNearColor: new Color(0.52f, 0.06f, 0.06f, 0.98f),
+                extrudeFarColor: new Color(0.10f, 0.01f, 0.02f, 0.98f),
+                layers: 8,
+                stepOffset: new Vector2(-2.0f, -1.7f),
+                out titleHunterFaceText);
+        }
+
+        posterAccentRuleFillRect = null;
+
+        // Tactical brief block with vertical crimson accent stripe (no redundant double line)
+        const float colLeft = 10f;
+        const float colWidth = 564f;
+
+        GameObject briefBlock = new GameObject("HeroBriefBlock", typeof(RectTransform));
+        briefBlock.transform.SetParent(heroRect, false);
+        RectTransform briefRect = briefBlock.GetComponent<RectTransform>();
+        briefRect.anchorMin = new Vector2(0f, 1f);
+        briefRect.anchorMax = new Vector2(0f, 1f);
+        briefRect.pivot = new Vector2(0f, 1f);
+        briefRect.anchoredPosition = new Vector2(colLeft, -396f);
+        briefRect.sizeDelta = new Vector2(colWidth, 92f);
+
+        GameObject briefStripe = new GameObject("BriefAccentStripe", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        briefStripe.transform.SetParent(briefRect, false);
+        RectTransform stripeRt = briefStripe.GetComponent<RectTransform>();
+        stripeRt.anchorMin = new Vector2(0f, 0f);
+        stripeRt.anchorMax = new Vector2(0f, 1f);
+        stripeRt.pivot = new Vector2(0f, 0.5f);
+        stripeRt.offsetMin = new Vector2(0f, 4f);
+        stripeRt.offsetMax = new Vector2(3f, -4f);
+        UnityEngine.UI.Image stripeImg = briefStripe.GetComponent<UnityEngine.UI.Image>();
+        stripeImg.color = new Color(0.84f, 0.18f, 0.16f, 0.95f);
+        stripeImg.raycastTarget = false;
+
+        TextMeshProUGUI leadTagline = CreateText(
+            briefRect,
+            "PosterLeadTagline",
             theme.DisplayFont,
-            106f,
+            16f,
             new Vector2(0f, 1f),
-            new Vector2(-2f, -38f),
-            new Vector2(660f, 108f),
+            new Vector2(18f, 0f),
+            new Vector2(colWidth - 20f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        titleTop.text = "ZOMBIE";
-        titleTop.characterSpacing = 8f;
-        titleTop.color = StartupMenuTheme.TextPrimary;
-        titleTop.outlineWidth = 0.12f;
-        titleTop.outlineColor = new Color(0f, 0f, 0f, 0.85f);
+        leadTagline.text = "SURVIVE THE OUTBREAK";
+        leadTagline.characterSpacing = 3.5f;
+        leadTagline.color = new Color(0.96f, 0.72f, 0.30f, 0.95f);
 
-        TextMeshProUGUI titleBottom = CreateText(
-            heroRect,
-            "TitleLine2",
-            theme.DisplayFont,
-            106f,
-            new Vector2(0f, 1f),
-            new Vector2(-2f, -134f),
-            new Vector2(660f, 108f),
-            TextAlignmentOptions.MidlineLeft);
-        titleBottom.text = "HUNTER";
-        titleBottom.characterSpacing = 8f;
-        titleBottom.color = StartupMenuTheme.PrimaryCrimsonHover;
-        titleBottom.outlineWidth = 0.14f;
-        titleBottom.outlineColor = new Color(0f, 0f, 0f, 0.90f);
-
-        // Crisp subtle divider rule
-        GameObject ruleObj = new GameObject("TitleDivider", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        ruleObj.transform.SetParent(heroRect, false);
-        RectTransform ruleRect = ruleObj.GetComponent<RectTransform>();
-        ruleRect.anchorMin = new Vector2(0f, 1f);
-        ruleRect.anchorMax = new Vector2(0f, 1f);
-        ruleRect.pivot = new Vector2(0f, 1f);
-        ruleRect.anchoredPosition = new Vector2(0f, -258f);
-        ruleRect.sizeDelta = new Vector2(460f, 2f);
-        UnityEngine.UI.Image ruleImg = ruleObj.GetComponent<UnityEngine.UI.Image>();
-        ruleImg.color = new Color(1f, 1f, 1f, 0.20f);
-        ruleImg.raycastTarget = false;
-
-        // Tagline
         TextMeshProUGUI tagline = CreateText(
-            heroRect,
+            briefRect,
             "PosterTagline",
             theme.BodyFont,
-            18f,
+            17.5f,
             new Vector2(0f, 1f),
-            new Vector2(0f, -278f),
-            new Vector2(560f, 64f),
+            new Vector2(18f, -28f),
+            new Vector2(colWidth - 20f, 64f),
             TextAlignmentOptions.TopLeft);
-        tagline.text = "Flooded ruins. Endless infected hordes. Scavenge weapons, watch your ammunition, and outlast the outbreak.";
+        tagline.text = "Explore flooded towns, scavenge weapons and medical supplies, and fight to stay alive against waves of zombies.";
         tagline.textWrappingMode = TextWrappingModes.Normal;
         tagline.lineSpacing = 6f;
-        tagline.color = StartupMenuTheme.TextSecondary;
+        tagline.color = new Color(0.83f, 0.86f, 0.90f, 0.95f);
 
-        // Prominent PLAY NOW CTA button
+        // Clean primary PLAY NOW button
         playNowButton = CreatePrimaryButton(
             heroRect,
             "PlayNowButton",
             "PLAY NOW",
             theme.PlayChevronIcon,
             new Vector2(0f, 1f),
-            new Vector2(0f, -384f),
-            new Vector2(340f, 70f),
+            new Vector2(colLeft, -516f),
+            new Vector2(280f, 64f),
             iconOnLeft: true,
             HandlePlayNowClicked);
 
-        // Subtle atmospheric corner status tag (bottom-left, non-interactive, no links)
+        // Bottom-left location stamp aligned with hero column
+        if (theme.BiohazardIcon != null)
+        {
+            GameObject bioObj = new GameObject("BiohazardIcon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            bioObj.transform.SetParent(posterContainerRect, false);
+            RectTransform bioRect = bioObj.GetComponent<RectTransform>();
+            bioRect.anchorMin = new Vector2(0f, 0f);
+            bioRect.anchorMax = new Vector2(0f, 0f);
+            bioRect.pivot = new Vector2(0f, 0f);
+            bioRect.anchoredPosition = new Vector2(98f, 40f);
+            bioRect.sizeDelta = new Vector2(22f, 22f);
+            posterBiohazardImage = bioObj.GetComponent<UnityEngine.UI.Image>();
+            posterBiohazardImage.sprite = theme.BiohazardIcon;
+            posterBiohazardImage.color = new Color(0.84f, 0.20f, 0.17f, 0.88f);
+            posterBiohazardImage.preserveAspect = true;
+            posterBiohazardImage.raycastTarget = false;
+        }
+
         TextMeshProUGUI zoneTag = CreateText(
             posterContainerRect,
             "ZoneStamp",
-            theme.BodyFont,
-            14f,
+            theme.DisplayFont,
+            14.5f,
             new Vector2(0f, 0f),
-            new Vector2(96f, 44f),
-            new Vector2(560f, 22f),
+            new Vector2(130f, 39f),
+            new Vector2(460f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        zoneTag.text = "QUARANTINE SECTOR  •  FLOODED GROUNDS";
-        zoneTag.characterSpacing = 4f;
-        zoneTag.color = StartupMenuTheme.TextMuted;
+        zoneTag.text = "FLOODED GROUNDS  •  QUARANTINE ZONE";
+        zoneTag.characterSpacing = 3.2f;
+        zoneTag.color = new Color(0.68f, 0.73f, 0.79f, 0.85f);
 
-        // Bottom-right EXIT button
-        exitButton = CreateSubtleExitButton(posterContainerRect, new Vector2(-96f, 34f), HandleExitClicked);
+        // Bottom-right EXIT GAME button
+        exitButton = CreateSubtleExitButton(posterContainerRect, new Vector2(-96f, 36f), HandleExitClicked);
     }
 
     private void BuildModeSelectPage()
@@ -1014,6 +1114,9 @@ public class StartupMenuController : MonoBehaviour
         vignetteImg.color = Color.white;
         vignetteImg.raycastTarget = false;
 
+        // Floating atmospheric embers behind the deployment dossier panel
+        modeSelectEmbers = BuildEmberLayer(pageObj.transform, "ModeSelectEmbers", 14, new Vector2(1920f, 1080f));
+
         // Centered responsive container
         GameObject panelObj = new GameObject("ModeSelectPanel", typeof(RectTransform));
         panelObj.transform.SetParent(pageObj.transform, false);
@@ -1022,26 +1125,27 @@ public class StartupMenuController : MonoBehaviour
         modeSelectPanelRect.anchorMax = new Vector2(0.5f, 0.5f);
         modeSelectPanelRect.pivot = new Vector2(0.5f, 0.5f);
         modeSelectPanelRect.anchoredPosition = Vector2.zero;
-        modeSelectPanelRect.sizeDelta = new Vector2(1140f, 740f);
+        modeSelectPanelRect.sizeDelta = new Vector2(1180f, 740f);
 
-        // Outer glass-obsidian frame
-        UnityEngine.UI.Image outerBg = CreateSlicedImage(panelObj.transform, "PanelFrameBg", theme.RoundedPanelSprite, StartupMenuTheme.SurfaceDark, false);
+        // Outer clean obsidian frame
+        UnityEngine.UI.Image outerBg = CreateSlicedImage(panelObj.transform, "PanelFrameBg", theme.RoundedPanelSprite, new Color(0.055f, 0.068f, 0.084f, 0.94f), false);
         StretchFull(outerBg.rectTransform);
-        UnityEngine.UI.Image outerBorder = CreateSlicedImage(panelObj.transform, "PanelFrameBorder", theme.RoundedBorderSprite, StartupMenuTheme.BorderSubtle, false);
+        UnityEngine.UI.Image outerBorder = CreateSlicedImage(panelObj.transform, "PanelFrameBorder", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.18f), false);
         StretchFull(outerBorder.rectTransform);
 
-        // Top crimson accent bar
+        // Clean static crimson accent bar at top of panel (no sliding sweep, no scratches)
         GameObject topAccent = new GameObject("TopAccent", typeof(RectTransform), typeof(UnityEngine.UI.Image));
         topAccent.transform.SetParent(modeSelectPanelRect, false);
         RectTransform topAccentRect = topAccent.GetComponent<RectTransform>();
         topAccentRect.anchorMin = new Vector2(0f, 1f);
         topAccentRect.anchorMax = new Vector2(1f, 1f);
         topAccentRect.pivot = new Vector2(0.5f, 1f);
-        topAccentRect.offsetMin = new Vector2(28f, -4f);
-        topAccentRect.offsetMax = new Vector2(-28f, 0f);
+        topAccentRect.offsetMin = new Vector2(18f, -3f);
+        topAccentRect.offsetMax = new Vector2(-18f, 0f);
         UnityEngine.UI.Image topAccentImg = topAccent.GetComponent<UnityEngine.UI.Image>();
-        topAccentImg.color = StartupMenuTheme.PrimaryCrimsonHover;
+        topAccentImg.color = new Color(0.78f, 0.18f, 0.16f, 0.90f);
         topAccentImg.raycastTarget = false;
+        modeSelectAccentSweepRect = null;
 
         // Header Row: Back button + Title + Subtitle
         backButton = CreateSubtleBackButton(modeSelectPanelRect, new Vector2(44f, -38f), HandleBackClicked);
@@ -1049,52 +1153,54 @@ public class StartupMenuController : MonoBehaviour
         TextMeshProUGUI headerTitle = CreateText(
             modeSelectPanelRect,
             "ModeSelectHeader",
-            theme.DisplayFont,
-            42f,
+            theme.HeroFont,
+            44f,
             new Vector2(0f, 1f),
-            new Vector2(178f, -26f),
-            new Vector2(720f, 48f),
+            new Vector2(188f, -24f),
+            new Vector2(620f, 52f),
             TextAlignmentOptions.MidlineLeft);
-        headerTitle.text = "SURVIVOR DEPLOYMENT";
-        headerTitle.characterSpacing = 5f;
+        headerTitle.text = "CHOOSE YOUR MODE";
+        headerTitle.characterSpacing = 2.2f;
         headerTitle.color = StartupMenuTheme.TextPrimary;
+        headerClawSlashRect = null;
+        headerClawSlashImage = null;
 
         TextMeshProUGUI headerSub = CreateText(
             modeSelectPanelRect,
             "ModeSelectSubtitle",
             theme.BodyFont,
-            16f,
+            16.5f,
             new Vector2(0f, 1f),
-            new Vector2(178f, -74f),
-            new Vector2(760f, 24f),
+            new Vector2(188f, -78f),
+            new Vector2(780f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        headerSub.text = "Enter your survivor callsign and choose your survival mode.";
-        headerSub.color = StartupMenuTheme.TextSecondary;
+        headerSub.text = "Enter your player name and select a game mode to begin.";
+        headerSub.color = new Color(0.72f, 0.76f, 0.82f, 0.95f);
 
         // Player Name Input Card
-        BuildPlayerNameSection(modeSelectPanelRect, yTop: -124f);
+        BuildPlayerNameSection(modeSelectPanelRect, yTop: -126f);
 
         // Section Label: GAME MODE
         TextMeshProUGUI modeSectionLabel = CreateText(
             modeSelectPanelRect,
             "GameModeSectionLabel",
-            theme.BodyFont,
-            14f,
+            theme.DisplayFont,
+            16f,
             new Vector2(0f, 1f),
             new Vector2(44f, -244f),
-            new Vector2(420f, 20f),
+            new Vector2(420f, 22f),
             TextAlignmentOptions.MidlineLeft);
-        modeSectionLabel.text = "SELECT GAME MODE";
-        modeSectionLabel.characterSpacing = 4f;
-        modeSectionLabel.color = StartupMenuTheme.TextSecondary;
+        modeSectionLabel.text = "GAME MODE";
+        modeSectionLabel.characterSpacing = 3.5f;
+        modeSectionLabel.color = new Color(0.84f, 0.87f, 0.91f, 0.94f);
 
         // Two equal Game Mode Cards side by side
-        const float cardWidth = 512f;
-        const float cardHeight = 320f;
-        const float cardsTop = -274f;
+        const float cardWidth = 532f;
+        const float cardHeight = 316f;
+        const float cardsTop = -272f;
 
         BuildSinglePlayerCard(modeSelectPanelRect, new Vector2(44f, cardsTop), new Vector2(cardWidth, cardHeight));
-        BuildMultiplayerCard(modeSelectPanelRect, new Vector2(1140f - 44f - cardWidth, cardsTop), new Vector2(cardWidth, cardHeight));
+        BuildMultiplayerCard(modeSelectPanelRect, new Vector2(1180f - 44f - cardWidth, cardsTop), new Vector2(cardWidth, cardHeight));
 
         // Footer Divider
         GameObject footDiv = new GameObject("FooterDivider", typeof(RectTransform), typeof(UnityEngine.UI.Image));
@@ -1106,31 +1212,90 @@ public class StartupMenuController : MonoBehaviour
         footDivRect.anchoredPosition = new Vector2(0f, 114f);
         footDivRect.sizeDelta = new Vector2(-88f, 1f);
         UnityEngine.UI.Image footDivImg = footDiv.GetComponent<UnityEngine.UI.Image>();
-        footDivImg.color = StartupMenuTheme.BorderSubtle;
+        footDivImg.color = new Color(1f, 1f, 1f, 0.16f);
         footDivImg.raycastTarget = false;
 
-        // Footer left summary readout
+        // Footer left readouts with icons and vertical separator
+        if (theme.RadioTowerIcon != null)
+        {
+            GameObject towerObj = new GameObject("RadioTowerIcon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            towerObj.transform.SetParent(modeSelectPanelRect, false);
+            RectTransform towerRect = towerObj.GetComponent<RectTransform>();
+            towerRect.anchorMin = new Vector2(0f, 0f);
+            towerRect.anchorMax = new Vector2(0f, 0f);
+            towerRect.pivot = new Vector2(0f, 0.5f);
+            towerRect.anchoredPosition = new Vector2(44f, 60f);
+            towerRect.sizeDelta = new Vector2(28f, 28f);
+            UnityEngine.UI.Image towerImg = towerObj.GetComponent<UnityEngine.UI.Image>();
+            towerImg.sprite = theme.RadioTowerIcon;
+            towerImg.color = new Color(0.84f, 0.87f, 0.90f, 0.9f);
+            towerImg.preserveAspect = true;
+            towerImg.raycastTarget = false;
+        }
+
         deploymentSummaryText = CreateText(
             modeSelectPanelRect,
             "DeploymentSummary",
-            theme.BodyFont,
+            theme.DisplayFont,
             16f,
             new Vector2(0f, 0f),
-            new Vector2(44f, 44f),
-            new Vector2(640f, 36f),
+            new Vector2(82f, 42f),
+            new Vector2(286f, 36f),
             TextAlignmentOptions.MidlineLeft);
+        deploymentSummaryText.characterSpacing = 1.6f;
         deploymentSummaryText.color = StartupMenuTheme.TextSecondary;
 
-        // Footer right CONTINUE button
+        GameObject footSep = new GameObject("FooterVerticalSep", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        footSep.transform.SetParent(modeSelectPanelRect, false);
+        RectTransform footSepRect = footSep.GetComponent<RectTransform>();
+        footSepRect.anchorMin = new Vector2(0f, 0f);
+        footSepRect.anchorMax = new Vector2(0f, 0f);
+        footSepRect.pivot = new Vector2(0f, 0.5f);
+        footSepRect.anchoredPosition = new Vector2(376f, 60f);
+        footSepRect.sizeDelta = new Vector2(1f, 34f);
+        UnityEngine.UI.Image footSepImg = footSep.GetComponent<UnityEngine.UI.Image>();
+        footSepImg.color = new Color(1f, 1f, 1f, 0.22f);
+        footSepImg.raycastTarget = false;
+
+        if (theme.CrosshairIcon != null)
+        {
+            GameObject crossObj = new GameObject("CrosshairIcon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            crossObj.transform.SetParent(modeSelectPanelRect, false);
+            RectTransform crossRect = crossObj.GetComponent<RectTransform>();
+            crossRect.anchorMin = new Vector2(0f, 0f);
+            crossRect.anchorMax = new Vector2(0f, 0f);
+            crossRect.pivot = new Vector2(0f, 0.5f);
+            crossRect.anchoredPosition = new Vector2(400f, 60f);
+            crossRect.sizeDelta = new Vector2(26f, 26f);
+            UnityEngine.UI.Image crossImg = crossObj.GetComponent<UnityEngine.UI.Image>();
+            crossImg.sprite = theme.CrosshairIcon;
+            crossImg.color = new Color(0.84f, 0.87f, 0.90f, 0.9f);
+            crossImg.preserveAspect = true;
+            crossImg.raycastTarget = false;
+        }
+
+        deploymentModeSummaryText = CreateText(
+            modeSelectPanelRect,
+            "DeploymentModeSummary",
+            theme.DisplayFont,
+            16f,
+            new Vector2(0f, 0f),
+            new Vector2(436f, 42f),
+            new Vector2(300f, 36f),
+            TextAlignmentOptions.MidlineLeft);
+        deploymentModeSummaryText.characterSpacing = 1.6f;
+        deploymentModeSummaryText.color = StartupMenuTheme.TextSecondary;
+
+        // Footer right START GAME button
         continueButton = CreatePrimaryButton(
             modeSelectPanelRect,
             "ContinueButton",
-            "CONTINUE",
+            "START GAME",
             theme.PlayChevronIcon,
             new Vector2(1f, 0f),
-            new Vector2(-44f, 30f),
-            new Vector2(310f, 64f),
-            iconOnLeft: false,
+            new Vector2(-44f, 28f),
+            new Vector2(300f, 62f),
+            iconOnLeft: true,
             HandleContinueClicked);
     }
 
@@ -1148,15 +1313,15 @@ public class StartupMenuController : MonoBehaviour
         TextMeshProUGUI label = CreateText(
             sectionRect,
             "PlayerNameLabel",
-            theme.BodyFont,
-            14f,
+            theme.DisplayFont,
+            16f,
             new Vector2(0f, 1f),
             new Vector2(0f, 0f),
-            new Vector2(320f, 20f),
+            new Vector2(320f, 22f),
             TextAlignmentOptions.MidlineLeft);
         label.text = "PLAYER NAME";
-        label.characterSpacing = 4f;
-        label.color = StartupMenuTheme.TextSecondary;
+        label.characterSpacing = 3.5f;
+        label.color = new Color(0.84f, 0.87f, 0.91f, 0.94f);
 
         nameValidationText = CreateText(
             sectionRect,
@@ -1221,7 +1386,7 @@ public class StartupMenuController : MonoBehaviour
             Vector2.zero,
             TextAlignmentOptions.MidlineLeft);
         StretchFull(placeholderTmp.rectTransform);
-        placeholderTmp.text = "Enter survivor name...";
+        placeholderTmp.text = "Enter your name...";
         placeholderTmp.color = StartupMenuTheme.TextMuted;
         placeholderTmp.fontStyle = FontStyles.Italic;
 
@@ -1286,24 +1451,56 @@ public class StartupMenuController : MonoBehaviour
         rect.anchoredPosition = topLeftPos;
         rect.sizeDelta = size;
 
-        singlePlayerBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, StartupMenuTheme.SurfaceCardSelected, true);
+        singlePlayerBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, new Color(0.055f, 0.068f, 0.088f, 0.94f), true);
         StretchFull(singlePlayerBg.rectTransform);
+
+        // Masked inner artwork & warm amber atmospheric glow
+        GameObject artMaskObj = new GameObject("CardArtMask", typeof(RectTransform), typeof(RectMask2D));
+        artMaskObj.transform.SetParent(rect, false);
+        RectTransform artMaskRect = artMaskObj.GetComponent<RectTransform>();
+        StretchFull(artMaskRect);
+        artMaskRect.offsetMin = new Vector2(2f, 2f);
+        artMaskRect.offsetMax = new Vector2(-2f, -2f);
+
+        if (backdropTexture != null)
+        {
+            GameObject cardArtObj = new GameObject("CardBackdropArt", typeof(RectTransform), typeof(RawImage));
+            cardArtObj.transform.SetParent(artMaskRect, false);
+            StretchFull(cardArtObj.GetComponent<RectTransform>());
+            RawImage cardArtImg = cardArtObj.GetComponent<RawImage>();
+            cardArtImg.texture = backdropTexture;
+            cardArtImg.uvRect = new Rect(0.18f, 0.12f, 0.68f, 0.68f);
+            cardArtImg.color = new Color(0.55f, 0.64f, 0.72f, 0.36f);
+            cardArtImg.raycastTarget = false;
+        }
+
+        if (theme.SoloCardAmberGlowTexture != null)
+        {
+            GameObject glowObj = new GameObject("AmberGlowLayer", typeof(RectTransform), typeof(RawImage));
+            glowObj.transform.SetParent(artMaskRect, false);
+            StretchFull(glowObj.GetComponent<RectTransform>());
+            RawImage glowImg = glowObj.GetComponent<RawImage>();
+            glowImg.texture = theme.SoloCardAmberGlowTexture;
+            glowImg.color = Color.white;
+            glowImg.raycastTarget = false;
+        }
+
+        GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        iconObj.transform.SetParent(artMaskRect, false);
+        singlePlayerIconRect = iconObj.GetComponent<RectTransform>();
+        singlePlayerIconRect.anchorMin = new Vector2(0f, 0.5f);
+        singlePlayerIconRect.anchorMax = new Vector2(0f, 0.5f);
+        singlePlayerIconRect.pivot = new Vector2(0f, 0.5f);
+        singlePlayerIconRect.anchoredPosition = new Vector2(18f, 10f);
+        singlePlayerIconRect.sizeDelta = new Vector2(118f, 118f);
+        singlePlayerIcon = iconObj.GetComponent<UnityEngine.UI.Image>();
+        singlePlayerIcon.sprite = theme.SinglePlayerIcon;
+        singlePlayerIcon.color = new Color(0.08f, 0.06f, 0.04f, 0.88f);
+        singlePlayerIcon.preserveAspect = true;
+        singlePlayerIcon.raycastTarget = false;
 
         singlePlayerBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, StartupMenuTheme.AccentAmber, false);
         StretchFull(singlePlayerBorder.rectTransform);
-
-        // Top-left accent stripe (inset cleanly from rounded corners)
-        GameObject stripeObj = new GameObject("SelectedStripe", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        stripeObj.transform.SetParent(rect, false);
-        RectTransform stripeRect = stripeObj.GetComponent<RectTransform>();
-        stripeRect.anchorMin = new Vector2(0f, 0f);
-        stripeRect.anchorMax = new Vector2(0f, 1f);
-        stripeRect.pivot = new Vector2(0f, 0.5f);
-        stripeRect.offsetMin = new Vector2(2f, 22f);
-        stripeRect.offsetMax = new Vector2(6f, -22f);
-        singlePlayerAccentBar = stripeObj.GetComponent<UnityEngine.UI.Image>();
-        singlePlayerAccentBar.color = StartupMenuTheme.AccentAmber;
-        singlePlayerAccentBar.raycastTarget = false;
 
         // Status label (top-right): AVAILABLE
         CreateStatusPill(
@@ -1314,73 +1511,76 @@ public class StartupMenuController : MonoBehaviour
             StartupMenuTheme.AvailableGreen,
             showDot: true);
 
-        // Mode Icon Badge (top-left)
-        GameObject iconBadge = new GameObject("ModeIconBadge", typeof(RectTransform));
-        iconBadge.transform.SetParent(rect, false);
-        RectTransform badgeRect = iconBadge.GetComponent<RectTransform>();
-        badgeRect.anchorMin = new Vector2(0f, 1f);
-        badgeRect.anchorMax = new Vector2(0f, 1f);
-        badgeRect.pivot = new Vector2(0f, 1f);
-        badgeRect.anchoredPosition = new Vector2(28f, -26f);
-        badgeRect.sizeDelta = new Vector2(76f, 76f);
+        // Title & Description (positioned right of the amber silhouette)
+        float textX = 148f;
+        float textW = size.x - textX - 28f;
 
-        UnityEngine.UI.Image badgeBg = CreateSlicedImage(badgeRect, "IconPlate", theme.RoundedPanelSprite, StartupMenuTheme.AccentAmberSoft, false);
-        StretchFull(badgeBg.rectTransform);
-
-        GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        iconObj.transform.SetParent(badgeRect, false);
-        RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-        iconRect.anchorMin = new Vector2(0.5f, 0.5f);
-        iconRect.anchorMax = new Vector2(0.5f, 0.5f);
-        iconRect.pivot = new Vector2(0.5f, 0.5f);
-        iconRect.sizeDelta = new Vector2(48f, 48f);
-        singlePlayerIcon = iconObj.GetComponent<UnityEngine.UI.Image>();
-        singlePlayerIcon.sprite = theme.SinglePlayerIcon;
-        singlePlayerIcon.color = StartupMenuTheme.AccentAmber;
-        singlePlayerIcon.preserveAspect = true;
-        singlePlayerIcon.raycastTarget = false;
-
-        // Title & Description
         TextMeshProUGUI title = CreateText(
             rect,
             "CardTitle",
-            theme.DisplayFont,
-            30f,
+            theme.HeroFont,
+            35f,
             new Vector2(0f, 1f),
-            new Vector2(28f, -122f),
-            new Vector2(size.x - 56f, 36f),
+            new Vector2(textX, -56f),
+            new Vector2(textW, 42f),
             TextAlignmentOptions.MidlineLeft);
         title.text = "SINGLE PLAYER";
-        title.characterSpacing = 4f;
+        title.characterSpacing = 2.0f;
         title.color = StartupMenuTheme.TextPrimary;
 
         TextMeshProUGUI desc = CreateText(
             rect,
             "CardDescription",
             theme.BodyFont,
-            16f,
+            15.5f,
             new Vector2(0f, 1f),
-            new Vector2(28f, -166f),
-            new Vector2(size.x - 56f, 84f),
+            new Vector2(textX, -104f),
+            new Vector2(textW, 134f),
             TextAlignmentOptions.TopLeft);
-        desc.text = "Deploy solo into Flooded Grounds. Scavenge firearms and melee weapons, manage medical syringes, and survive the relentless zombie horde.";
+        desc.text = "Play solo in Flooded Grounds.\nSearch abandoned houses for weapons and syringes, and survive as long as you can.";
         desc.textWrappingMode = TextWrappingModes.Normal;
-        desc.lineSpacing = 5f;
-        desc.color = StartupMenuTheme.TextSecondary;
+        desc.lineSpacing = 6f;
+        desc.color = new Color(0.84f, 0.87f, 0.90f, 0.94f);
 
-        // Footer state tag
+        // Bottom-left selected amber badge
+        GameObject badgeObj = new GameObject("SelectedBadge", typeof(RectTransform));
+        badgeObj.transform.SetParent(rect, false);
+        RectTransform badgeRect = badgeObj.GetComponent<RectTransform>();
+        badgeRect.anchorMin = new Vector2(0f, 0f);
+        badgeRect.anchorMax = new Vector2(0f, 0f);
+        badgeRect.pivot = new Vector2(0f, 0f);
+        badgeRect.anchoredPosition = new Vector2(24f, 20f);
+        badgeRect.sizeDelta = new Vector2(148f, 34f);
+
+        singlePlayerSelectedBadgeBg = CreateSlicedImage(badgeRect, "BadgeBg", theme.RoundedPanelSprite, StartupMenuTheme.AccentAmber, false);
+        StretchFull(singlePlayerSelectedBadgeBg.rectTransform);
+
+        GameObject checkObj = new GameObject("BadgeCheck", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        checkObj.transform.SetParent(badgeRect, false);
+        RectTransform checkRect = checkObj.GetComponent<RectTransform>();
+        checkRect.anchorMin = new Vector2(0f, 0.5f);
+        checkRect.anchorMax = new Vector2(0f, 0.5f);
+        checkRect.pivot = new Vector2(0f, 0.5f);
+        checkRect.anchoredPosition = new Vector2(14f, 0f);
+        checkRect.sizeDelta = new Vector2(15f, 15f);
+        singlePlayerSelectedBadgeIcon = checkObj.GetComponent<UnityEngine.UI.Image>();
+        singlePlayerSelectedBadgeIcon.sprite = theme.CheckIcon;
+        singlePlayerSelectedBadgeIcon.color = new Color(0.08f, 0.06f, 0.04f, 1f);
+        singlePlayerSelectedBadgeIcon.preserveAspect = true;
+        singlePlayerSelectedBadgeIcon.raycastTarget = false;
+
         singlePlayerFooterText = CreateText(
-            rect,
+            badgeRect,
             "CardFooter",
-            theme.BodyFont,
-            14f,
-            new Vector2(0f, 0f),
-            new Vector2(28f, 22f),
-            new Vector2(size.x - 56f, 22f),
+            theme.DisplayFont,
+            14.5f,
+            new Vector2(0f, 0.5f),
+            new Vector2(36f, 0f),
+            new Vector2(102f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        singlePlayerFooterText.text = "SELECTED  •  OFFLINE SURVIVAL";
-        singlePlayerFooterText.characterSpacing = 3f;
-        singlePlayerFooterText.color = StartupMenuTheme.AccentAmber;
+        singlePlayerFooterText.text = "SELECTED";
+        singlePlayerFooterText.characterSpacing = 1.6f;
+        singlePlayerFooterText.color = new Color(0.08f, 0.06f, 0.04f, 1f);
 
         singlePlayerButton = cardObj.AddComponent<UnityEngine.UI.Button>();
         singlePlayerButton.targetGraphic = singlePlayerBg;
@@ -1389,9 +1589,9 @@ public class StartupMenuController : MonoBehaviour
 
         MenuButtonVisual visual = cardObj.AddComponent<MenuButtonVisual>();
         visual.Configure(singlePlayerButton, singlePlayerBg, singlePlayerBorder,
-            StartupMenuTheme.SurfaceCardSelected, StartupMenuTheme.SurfaceCardSelected, StartupMenuTheme.SurfaceCard,
-            StartupMenuTheme.AccentAmber, StartupMenuTheme.AccentAmber,
-            hoverScale: 1.014f, pressScale: 0.99f,
+            new Color(0.055f, 0.068f, 0.088f, 0.94f), new Color(0.075f, 0.095f, 0.125f, 0.98f), new Color(0.045f, 0.055f, 0.072f, 0.98f),
+            StartupMenuTheme.AccentAmber, new Color(1f, 0.78f, 0.30f, 1f),
+            hoverScale: 1.0f, pressScale: 0.995f,
             onHoverCue: () => PlayUiClick(confirm: false));
     }
 
@@ -1406,10 +1606,10 @@ public class StartupMenuController : MonoBehaviour
         rect.anchoredPosition = topLeftPos;
         rect.sizeDelta = size;
 
-        UnityEngine.UI.Image cardBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, StartupMenuTheme.SurfaceCardDisabled, true);
+        UnityEngine.UI.Image cardBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, new Color(0.052f, 0.062f, 0.076f, 0.84f), true);
         StretchFull(cardBg.rectTransform);
 
-        UnityEngine.UI.Image cardBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, StartupMenuTheme.BorderDisabled, false);
+        UnityEngine.UI.Image cardBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.12f), false);
         StretchFull(cardBorder.rectTransform);
 
         // Status label (top-right): Lock Icon + COMING SOON
@@ -1418,75 +1618,67 @@ public class StartupMenuController : MonoBehaviour
             "ComingSoonPill",
             "COMING SOON",
             theme.LockIcon,
-            new Color(0.86f, 0.62f, 0.24f, 0.85f),
+            new Color(0.88f, 0.62f, 0.22f, 0.88f),
             showDot: false);
 
-        // Mode Icon Badge (top-left, desaturated)
-        GameObject iconBadge = new GameObject("ModeIconBadge", typeof(RectTransform));
-        iconBadge.transform.SetParent(rect, false);
-        RectTransform badgeRect = iconBadge.GetComponent<RectTransform>();
-        badgeRect.anchorMin = new Vector2(0f, 1f);
-        badgeRect.anchorMax = new Vector2(0f, 1f);
-        badgeRect.pivot = new Vector2(0f, 1f);
-        badgeRect.anchoredPosition = new Vector2(28f, -26f);
-        badgeRect.sizeDelta = new Vector2(76f, 76f);
-
-        UnityEngine.UI.Image badgeBg = CreateSlicedImage(badgeRect, "IconPlate", theme.RoundedPanelSprite, new Color(1f, 1f, 1f, 0.04f), false);
-        StretchFull(badgeBg.rectTransform);
-
+        // Dimmed squad silhouette on left (clean, no box plate)
         GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-        iconObj.transform.SetParent(badgeRect, false);
+        iconObj.transform.SetParent(rect, false);
         RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-        iconRect.anchorMin = new Vector2(0.5f, 0.5f);
-        iconRect.anchorMax = new Vector2(0.5f, 0.5f);
-        iconRect.pivot = new Vector2(0.5f, 0.5f);
-        iconRect.sizeDelta = new Vector2(48f, 48f);
+        iconRect.anchorMin = new Vector2(0f, 0.5f);
+        iconRect.anchorMax = new Vector2(0f, 0.5f);
+        iconRect.pivot = new Vector2(0f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(26f, 18f);
+        iconRect.sizeDelta = new Vector2(104f, 104f);
         UnityEngine.UI.Image iconImg = iconObj.GetComponent<UnityEngine.UI.Image>();
         iconImg.sprite = theme.MultiplayerIcon;
-        iconImg.color = StartupMenuTheme.TextDisabled;
+        iconImg.color = new Color(0.46f, 0.50f, 0.56f, 0.72f);
         iconImg.preserveAspect = true;
         iconImg.raycastTarget = false;
 
         // Title & Description (intentionally dimmed disabled state)
+        float textX = 148f;
+        float textW = size.x - textX - 28f;
+
         TextMeshProUGUI title = CreateText(
             rect,
             "CardTitle",
-            theme.DisplayFont,
-            30f,
+            theme.HeroFont,
+            35f,
             new Vector2(0f, 1f),
-            new Vector2(28f, -122f),
-            new Vector2(size.x - 56f, 36f),
+            new Vector2(textX, -56f),
+            new Vector2(textW, 42f),
             TextAlignmentOptions.MidlineLeft);
         title.text = "MULTIPLAYER";
-        title.characterSpacing = 4f;
-        title.color = new Color(0.54f, 0.58f, 0.65f, 1f);
+        title.characterSpacing = 2.0f;
+        title.color = new Color(0.68f, 0.72f, 0.78f, 0.90f);
 
         TextMeshProUGUI desc = CreateText(
             rect,
             "CardDescription",
             theme.BodyFont,
-            16f,
+            15.5f,
             new Vector2(0f, 1f),
-            new Vector2(28f, -166f),
-            new Vector2(size.x - 56f, 84f),
+            new Vector2(textX, -104f),
+            new Vector2(textW, 134f),
             TextAlignmentOptions.TopLeft);
-        desc.text = "Squad co-op and competitive survival lobbies across quarantine zones. Multiplayer servers are currently in development.";
+        desc.text = "Play online with friends in co-op and survival matches.\nThis mode is currently in development and coming in a future update.";
         desc.textWrappingMode = TextWrappingModes.Normal;
-        desc.lineSpacing = 5f;
-        desc.color = StartupMenuTheme.TextDisabled;
+        desc.lineSpacing = 6f;
+        desc.color = new Color(0.54f, 0.59f, 0.66f, 0.90f);
 
         TextMeshProUGUI footer = CreateText(
             rect,
             "CardFooter",
-            theme.BodyFont,
-            14f,
+            theme.DisplayFont,
+            14.5f,
             new Vector2(0f, 0f),
-            new Vector2(28f, 22f),
+            new Vector2(28f, 26f),
             new Vector2(size.x - 56f, 22f),
             TextAlignmentOptions.MidlineLeft);
-        footer.text = "LOCKED  •  COMING IN A FUTURE UPDATE";
-        footer.characterSpacing = 3f;
-        footer.color = StartupMenuTheme.TextDisabled;
+        footer.text = "NOT AVAILABLE YET";
+        footer.characterSpacing = 2.2f;
+        footer.color = new Color(0.46f, 0.50f, 0.56f, 0.85f);
 
         // Visible, non-interactable button (strictly disabled)
         multiplayerButton = cardObj.AddComponent<UnityEngine.UI.Button>();
@@ -1747,39 +1939,40 @@ public class StartupMenuController : MonoBehaviour
         bool singleSelected = selectedMode == ZombieGameMode.SinglePlayer;
         if (singlePlayerBg != null)
         {
-            singlePlayerBg.color = singleSelected ? StartupMenuTheme.SurfaceCardSelected : StartupMenuTheme.SurfaceCard;
+            singlePlayerBg.color = singleSelected ? new Color(0.055f, 0.068f, 0.088f, 0.94f) : StartupMenuTheme.SurfaceCard;
         }
         if (singlePlayerBorder != null)
         {
             singlePlayerBorder.color = singleSelected ? StartupMenuTheme.AccentAmber : StartupMenuTheme.BorderSubtle;
         }
-        if (singlePlayerAccentBar != null)
+        if (singlePlayerSelectedBadgeBg != null)
         {
-            singlePlayerAccentBar.color = singleSelected ? StartupMenuTheme.AccentAmber : StartupMenuTheme.BorderSubtle;
+            singlePlayerSelectedBadgeBg.color = singleSelected ? StartupMenuTheme.AccentAmber : new Color(1f, 1f, 1f, 0.08f);
         }
-        if (singlePlayerIcon != null)
+        if (singlePlayerSelectedBadgeIcon != null)
         {
-            singlePlayerIcon.color = singleSelected ? StartupMenuTheme.AccentAmber : StartupMenuTheme.TextSecondary;
+            singlePlayerSelectedBadgeIcon.color = singleSelected ? new Color(0.08f, 0.06f, 0.04f, 1f) : StartupMenuTheme.TextSecondary;
         }
         if (singlePlayerFooterText != null)
         {
-            singlePlayerFooterText.text = singleSelected ? "SELECTED  •  OFFLINE SURVIVAL" : "CLICK TO SELECT  •  OFFLINE SURVIVAL";
-            singlePlayerFooterText.color = singleSelected ? StartupMenuTheme.AccentAmber : StartupMenuTheme.TextSecondary;
+            singlePlayerFooterText.text = singleSelected ? "SELECTED" : "SELECT";
+            singlePlayerFooterText.color = singleSelected ? new Color(0.08f, 0.06f, 0.04f, 1f) : StartupMenuTheme.TextSecondary;
         }
     }
 
     private void RefreshDeploymentSummary()
     {
-        if (deploymentSummaryText == null)
-        {
-            return;
-        }
-
         string displayName = playerNameInput != null && !string.IsNullOrWhiteSpace(playerNameInput.text)
             ? playerNameInput.text.Trim()
             : GameSessionConfig.DefaultPlayerName;
-        string modeLabel = GameSessionConfig.GetModeDisplayName(selectedMode);
-        deploymentSummaryText.text = $"DEPLOYING AS <color=#F2F4F7>{displayName.ToUpperInvariant()}</color>   •   MODE: <color=#E59C29>{modeLabel}</color>";
+        if (deploymentSummaryText != null)
+        {
+            deploymentSummaryText.text = $"PLAYER: <color=#F2F4F7><b>{displayName.ToUpperInvariant()}</b></color>";
+        }
+        if (deploymentModeSummaryText != null)
+        {
+            deploymentModeSummaryText.text = "MODE: <color=#E59C29><b>SINGLE PLAYER</b></color>";
+        }
     }
 
     private void RefreshLoadingHeaderIdentity()
@@ -1834,38 +2027,66 @@ public class StartupMenuController : MonoBehaviour
         UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Background", theme.RoundedPanelSprite, StartupMenuTheme.PrimaryCrimson, true);
         StretchFull(bg.rectTransform);
 
+        if (theme.CrimsonButtonTexture != null)
+        {
+            GameObject sheenObj = new GameObject("GradientSheen", typeof(RectTransform), typeof(RawImage));
+            sheenObj.transform.SetParent(rect, false);
+            RectTransform sheenRect = sheenObj.GetComponent<RectTransform>();
+            StretchFull(sheenRect);
+            sheenRect.offsetMin = new Vector2(2f, 2f);
+            sheenRect.offsetMax = new Vector2(-2f, -2f);
+            RawImage sheenImg = sheenObj.GetComponent<RawImage>();
+            sheenImg.texture = theme.CrimsonButtonTexture;
+            sheenImg.color = new Color(0.86f, 0.78f, 0.78f, 0.70f);
+            sheenImg.raycastTarget = false;
+        }
+
         UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, StartupMenuTheme.PrimaryCrimsonBorder, false);
         StretchFull(border.rectTransform);
 
-        if (iconSprite != null)
+        // Auto-centered icon + label row so text never overlaps icon regardless of string length
+        GameObject contentRow = new GameObject("ContentRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        contentRow.transform.SetParent(rect, false);
+        RectTransform rowRect = contentRow.GetComponent<RectTransform>();
+        StretchFull(rowRect);
+        HorizontalLayoutGroup hlg = contentRow.GetComponent<HorizontalLayoutGroup>();
+        hlg.childAlignment = TextAnchor.MiddleCenter;
+        hlg.spacing = 14f;
+        hlg.childControlWidth = true;
+        hlg.childControlHeight = true;
+        hlg.childForceExpandWidth = false;
+        hlg.childForceExpandHeight = false;
+
+        Action addIcon = () =>
         {
-            GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
-            iconObj.transform.SetParent(rect, false);
-            RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-            iconRect.anchorMin = new Vector2(0.5f, 0.5f);
-            iconRect.anchorMax = new Vector2(0.5f, 0.5f);
-            iconRect.pivot = new Vector2(0.5f, 0.5f);
-            iconRect.anchoredPosition = new Vector2(iconOnLeft ? -74f : 74f, 0f);
-            iconRect.sizeDelta = new Vector2(18f, 18f);
+            if (iconSprite == null) return;
+            GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(LayoutElement));
+            iconObj.transform.SetParent(rowRect, false);
+            LayoutElement iconLayout = iconObj.GetComponent<LayoutElement>();
+            iconLayout.preferredWidth = 18f;
+            iconLayout.preferredHeight = 18f;
             UnityEngine.UI.Image iconImg = iconObj.GetComponent<UnityEngine.UI.Image>();
             iconImg.sprite = iconSprite;
             iconImg.color = Color.white;
             iconImg.preserveAspect = true;
             iconImg.raycastTarget = false;
-        }
+        };
 
-        TextMeshProUGUI label = CreateText(
-            rect,
-            "Label",
-            theme.DisplayFont,
-            26f,
-            new Vector2(0.5f, 0.5f),
-            new Vector2(iconSprite != null ? (iconOnLeft ? 14f : -14f) : 0f, 0f),
-            new Vector2(size.x - 48f, size.y),
-            TextAlignmentOptions.Center);
+        if (iconOnLeft) addIcon();
+
+        GameObject labelObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+        labelObj.transform.SetParent(rowRect, false);
+        TextMeshProUGUI label = labelObj.GetComponent<TextMeshProUGUI>();
+        if (theme.HeroFont != null) label.font = theme.HeroFont;
+        label.fontSize = 26f;
+        label.alignment = TextAlignmentOptions.Center;
         label.text = labelText;
-        label.characterSpacing = 5f;
+        label.characterSpacing = 2.6f;
         label.color = Color.white;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.raycastTarget = false;
+
+        if (!iconOnLeft) addIcon();
 
         UnityEngine.UI.Button button = btnObj.AddComponent<UnityEngine.UI.Button>();
         button.targetGraphic = bg;
@@ -1879,8 +2100,8 @@ public class StartupMenuController : MonoBehaviour
             StartupMenuTheme.PrimaryCrimsonPressed,
             StartupMenuTheme.PrimaryCrimsonBorder,
             Color.white,
-            hoverScale: 1.028f,
-            pressScale: 0.98f,
+            hoverScale: 1.0f,
+            pressScale: 0.99f,
             onHoverCue: () => PlayUiClick(confirm: false));
 
         return button;
@@ -1895,11 +2116,11 @@ public class StartupMenuController : MonoBehaviour
         rect.anchorMax = new Vector2(0f, 1f);
         rect.pivot = new Vector2(0f, 1f);
         rect.anchoredPosition = position;
-        rect.sizeDelta = new Vector2(114f, 44f);
+        rect.sizeDelta = new Vector2(128f, 44f);
 
-        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, new Color(0.09f, 0.11f, 0.15f, 0.92f), true);
+        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, new Color(0.08f, 0.10f, 0.13f, 0.92f), true);
         StretchFull(bg.rectTransform);
-        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.20f), false);
+        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.24f), false);
         StretchFull(border.rectTransform);
 
         GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
@@ -1909,10 +2130,10 @@ public class StartupMenuController : MonoBehaviour
         iconRect.anchorMax = new Vector2(0f, 0.5f);
         iconRect.pivot = new Vector2(0f, 0.5f);
         iconRect.anchoredPosition = new Vector2(14f, 0f);
-        iconRect.sizeDelta = new Vector2(16f, 16f);
+        iconRect.sizeDelta = new Vector2(14f, 14f);
         UnityEngine.UI.Image iconImg = iconObj.GetComponent<UnityEngine.UI.Image>();
         iconImg.sprite = theme.BackChevronIcon;
-        iconImg.color = StartupMenuTheme.TextSecondary;
+        iconImg.color = StartupMenuTheme.TextPrimary;
         iconImg.preserveAspect = true;
         iconImg.raycastTarget = false;
 
@@ -1920,14 +2141,14 @@ public class StartupMenuController : MonoBehaviour
             rect,
             "Label",
             theme.BodyFont,
-            15f,
+            14f,
             new Vector2(0f, 0.5f),
             new Vector2(36f, 0f),
-            new Vector2(70f, 36f),
+            new Vector2(82f, 36f),
             TextAlignmentOptions.MidlineLeft);
         label.text = "BACK";
-        label.characterSpacing = 3f;
-        label.color = StartupMenuTheme.TextSecondary;
+        label.characterSpacing = 2.8f;
+        label.color = StartupMenuTheme.TextPrimary;
 
         UnityEngine.UI.Button button = btnObj.AddComponent<UnityEngine.UI.Button>();
         button.targetGraphic = bg;
@@ -1936,13 +2157,13 @@ public class StartupMenuController : MonoBehaviour
 
         MenuButtonVisual visual = btnObj.AddComponent<MenuButtonVisual>();
         visual.Configure(button, bg, border,
-            new Color(0.09f, 0.11f, 0.15f, 0.92f),
+            new Color(0.08f, 0.10f, 0.13f, 0.92f),
             new Color(0.14f, 0.18f, 0.24f, 0.98f),
             new Color(0.06f, 0.08f, 0.11f, 0.95f),
-            new Color(1f, 1f, 1f, 0.20f),
+            new Color(1f, 1f, 1f, 0.24f),
             StartupMenuTheme.BorderHover,
-            hoverScale: 1.03f,
-            pressScale: 0.97f,
+            hoverScale: 1.0f,
+            pressScale: 0.99f,
             onHoverCue: () => PlayUiClick(confirm: false));
 
         return button;
@@ -1957,25 +2178,50 @@ public class StartupMenuController : MonoBehaviour
         rect.anchorMax = new Vector2(1f, 0f);
         rect.pivot = new Vector2(1f, 0f);
         rect.anchoredPosition = position;
-        rect.sizeDelta = new Vector2(148f, 48f);
+        rect.sizeDelta = new Vector2(152f, 48f);
 
-        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, new Color(0.08f, 0.10f, 0.14f, 0.90f), true);
+        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, new Color(0.07f, 0.09f, 0.12f, 0.88f), true);
         StretchFull(bg.rectTransform);
-        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.20f), false);
+        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.28f), false);
         StretchFull(border.rectTransform);
 
-        TextMeshProUGUI label = CreateText(
-            rect,
-            "Label",
-            theme.DisplayFont,
-            20f,
-            new Vector2(0.5f, 0.5f),
-            Vector2.zero,
-            new Vector2(132f, 40f),
-            TextAlignmentOptions.Center);
+        GameObject rowObj = new GameObject("ContentRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+        rowObj.transform.SetParent(rect, false);
+        RectTransform rowRect = rowObj.GetComponent<RectTransform>();
+        StretchFull(rowRect);
+        HorizontalLayoutGroup hlg = rowObj.GetComponent<HorizontalLayoutGroup>();
+        hlg.childAlignment = TextAnchor.MiddleCenter;
+        hlg.spacing = 10f;
+        hlg.childControlWidth = true;
+        hlg.childControlHeight = true;
+        hlg.childForceExpandWidth = false;
+        hlg.childForceExpandHeight = false;
+
+        if (theme.ExitDoorIcon != null)
+        {
+            GameObject iconObj = new GameObject("ExitIcon", typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(LayoutElement));
+            iconObj.transform.SetParent(rowRect, false);
+            LayoutElement iconLayout = iconObj.GetComponent<LayoutElement>();
+            iconLayout.preferredWidth = 18f;
+            iconLayout.preferredHeight = 18f;
+            UnityEngine.UI.Image iconImg = iconObj.GetComponent<UnityEngine.UI.Image>();
+            iconImg.sprite = theme.ExitDoorIcon;
+            iconImg.color = StartupMenuTheme.TextPrimary;
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+        }
+
+        GameObject labelObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+        labelObj.transform.SetParent(rowRect, false);
+        TextMeshProUGUI label = labelObj.GetComponent<TextMeshProUGUI>();
+        if (theme.DisplayFont != null) label.font = theme.DisplayFont;
+        label.fontSize = 20f;
+        label.alignment = TextAlignmentOptions.Center;
         label.text = "EXIT";
-        label.characterSpacing = 4f;
+        label.characterSpacing = 3.5f;
         label.color = StartupMenuTheme.TextPrimary;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.raycastTarget = false;
 
         UnityEngine.UI.Button button = btnObj.AddComponent<UnityEngine.UI.Button>();
         button.targetGraphic = bg;
@@ -1984,13 +2230,13 @@ public class StartupMenuController : MonoBehaviour
 
         MenuButtonVisual visual = btnObj.AddComponent<MenuButtonVisual>();
         visual.Configure(button, bg, border,
-            new Color(0.08f, 0.10f, 0.14f, 0.90f),
+            new Color(0.07f, 0.09f, 0.12f, 0.88f),
             new Color(0.45f, 0.12f, 0.12f, 0.95f),
             new Color(0.32f, 0.08f, 0.08f, 0.95f),
-            new Color(1f, 1f, 1f, 0.20f),
+            new Color(1f, 1f, 1f, 0.28f),
             StartupMenuTheme.PrimaryCrimsonBorder,
-            hoverScale: 1.03f,
-            pressScale: 0.97f,
+            hoverScale: 1.0f,
+            pressScale: 0.99f,
             onHoverCue: () => PlayUiClick(confirm: false));
 
         return button;
@@ -2034,6 +2280,306 @@ public class StartupMenuController : MonoBehaviour
         rect.offsetMin = Vector2.zero;
         rect.offsetMax = Vector2.zero;
         rect.pivot = new Vector2(0.5f, 0.5f);
+    }
+
+    private static void BuildExtruded3DTitleImage(
+        RectTransform parent,
+        Texture2D logoTexture,
+        int layers,
+        Vector2 stepOffset,
+        out RawImage frontFace)
+    {
+        for (int i = layers; i >= 1; i--)
+        {
+            float depthT = (float)(i - 1) / Mathf.Max(1, layers - 1);
+            GameObject depthObj = new GameObject($"TitleLogo_Depth{i}", typeof(RectTransform), typeof(RawImage));
+            depthObj.transform.SetParent(parent, false);
+            RectTransform rt = depthObj.GetComponent<RectTransform>();
+            StretchFull(rt);
+            Vector2 offset = stepOffset * i;
+            rt.offsetMin = offset;
+            rt.offsetMax = offset;
+
+            RawImage raw = depthObj.GetComponent<RawImage>();
+            raw.texture = logoTexture;
+            raw.color = Color.Lerp(new Color(0.24f, 0.04f, 0.04f, 0.72f), new Color(0.02f, 0.01f, 0.02f, 0.90f), depthT);
+            raw.raycastTarget = false;
+        }
+
+        GameObject faceObj = new GameObject("TitleLogo_Face", typeof(RectTransform), typeof(RawImage));
+        faceObj.transform.SetParent(parent, false);
+        StretchFull(faceObj.GetComponent<RectTransform>());
+        frontFace = faceObj.GetComponent<RawImage>();
+        frontFace.texture = logoTexture;
+        frontFace.color = Color.white;
+        frontFace.raycastTarget = false;
+    }
+
+    private void BuildExtruded3DTitle(
+        RectTransform parent,
+        string baseName,
+        string labelText,
+        float fontSize,
+        Vector2 anchoredPos,
+        Vector2 size,
+        Color faceColor,
+        Color extrudeNearColor,
+        Color extrudeFarColor,
+        int layers,
+        Vector2 stepOffset,
+        out TextMeshProUGUI frontFace)
+    {
+        // Build back-to-front extruded depth stack for a sculpted 3D cinema logo look
+        for (int i = layers; i >= 1; i--)
+        {
+            float depthT = (float)(i - 1) / Mathf.Max(1, layers - 1);
+            Vector2 layerPos = anchoredPos + stepOffset * i;
+            TextMeshProUGUI depthTmp = CreateText(
+                parent,
+                $"{baseName}_Depth{i}",
+                theme.DisplayFont,
+                fontSize,
+                new Vector2(0f, 1f),
+                layerPos,
+                size,
+                TextAlignmentOptions.MidlineLeft);
+            depthTmp.text = labelText;
+            depthTmp.fontStyle = FontStyles.Bold | FontStyles.Italic;
+            depthTmp.characterSpacing = 7f;
+            depthTmp.color = Color.Lerp(extrudeNearColor, extrudeFarColor, depthT);
+            depthTmp.outlineWidth = 0.08f;
+            depthTmp.outlineColor = new Color(0f, 0f, 0f, 0.85f);
+        }
+
+        frontFace = CreateText(
+            parent,
+            $"{baseName}_Face",
+            theme.DisplayFont,
+            fontSize,
+            new Vector2(0f, 1f),
+            anchoredPos,
+            size,
+            TextAlignmentOptions.MidlineLeft);
+        frontFace.text = labelText;
+        frontFace.fontStyle = FontStyles.Bold | FontStyles.Italic;
+        frontFace.characterSpacing = 7f;
+        frontFace.color = faceColor;
+        frontFace.outlineWidth = 0.14f;
+        frontFace.outlineColor = new Color(0.03f, 0.01f, 0.01f, 0.96f);
+
+        Shadow dropShadow = frontFace.gameObject.AddComponent<Shadow>();
+        dropShadow.effectColor = new Color(0f, 0f, 0f, 0.78f);
+        dropShadow.effectDistance = new Vector2(-3f, -4f);
+    }
+
+    private EmberParticle[] BuildEmberLayer(Transform parent, string layerName, int count, Vector2 span)
+    {
+        GameObject holder = CreateStretchObject(layerName, parent);
+        EmberParticle[] particles = new EmberParticle[count];
+        System.Random rng = new System.Random(layerName.GetHashCode());
+
+        for (int i = 0; i < count; i++)
+        {
+            GameObject dot = new GameObject($"Ember_{i}", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            dot.transform.SetParent(holder.transform, false);
+            RectTransform rt = dot.GetComponent<RectTransform>();
+            float size = 3f + (float)rng.NextDouble() * 5.5f;
+            rt.sizeDelta = new Vector2(size, size);
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+
+            float baseX = ((float)rng.NextDouble() - 0.5f) * span.x;
+            float baseY = ((float)rng.NextDouble() - 0.5f) * span.y;
+            rt.anchoredPosition = new Vector2(baseX, baseY);
+
+            UnityEngine.UI.Image img = dot.GetComponent<UnityEngine.UI.Image>();
+            img.sprite = theme.PillSprite;
+            img.raycastTarget = false;
+
+            bool warmAmber = rng.NextDouble() < 0.65;
+            Color col = warmAmber
+                ? new Color(1.0f, 0.58f + (float)rng.NextDouble() * 0.22f, 0.16f, 1f)
+                : new Color(0.95f, 0.22f, 0.16f, 1f);
+            float baseAlpha = 0.22f + (float)rng.NextDouble() * 0.42f;
+            img.color = new Color(col.r, col.g, col.b, baseAlpha);
+
+            particles[i] = new EmberParticle
+            {
+                Rect = rt,
+                Image = img,
+                Speed = 24f + (float)rng.NextDouble() * 44f,
+                DriftAmp = 14f + (float)rng.NextDouble() * 26f,
+                DriftFreq = 0.55f + (float)rng.NextDouble() * 0.85f,
+                Phase = (float)rng.NextDouble() * Mathf.PI * 2f,
+                BaseX = baseX,
+                BaseAlpha = baseAlpha,
+                BaseColor = col,
+            };
+        }
+
+        return particles;
+    }
+
+    private static void AddCornerBrackets(RectTransform parent, Color color, float armLength, float thickness, float inset)
+    {
+        Vector2[] anchors =
+        {
+            new Vector2(0f, 1f),
+            new Vector2(1f, 1f),
+            new Vector2(0f, 0f),
+            new Vector2(1f, 0f),
+        };
+        float[] sx = { 1f, -1f, 1f, -1f };
+        float[] sy = { -1f, -1f, 1f, 1f };
+
+        for (int i = 0; i < 4; i++)
+        {
+            GameObject hObj = new GameObject($"CornerH_{i}", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            hObj.transform.SetParent(parent, false);
+            RectTransform hRt = hObj.GetComponent<RectTransform>();
+            hRt.anchorMin = anchors[i];
+            hRt.anchorMax = anchors[i];
+            hRt.pivot = anchors[i];
+            hRt.anchoredPosition = new Vector2(-sx[i] * inset, -sy[i] * inset);
+            hRt.sizeDelta = new Vector2(armLength, thickness);
+            UnityEngine.UI.Image hImg = hObj.GetComponent<UnityEngine.UI.Image>();
+            hImg.color = color;
+            hImg.raycastTarget = false;
+
+            GameObject vObj = new GameObject($"CornerV_{i}", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            vObj.transform.SetParent(parent, false);
+            RectTransform vRt = vObj.GetComponent<RectTransform>();
+            vRt.anchorMin = anchors[i];
+            vRt.anchorMax = anchors[i];
+            vRt.pivot = anchors[i];
+            vRt.anchoredPosition = new Vector2(-sx[i] * inset, -sy[i] * inset);
+            vRt.sizeDelta = new Vector2(thickness, armLength);
+            UnityEngine.UI.Image vImg = vObj.GetComponent<UnityEngine.UI.Image>();
+            vImg.color = color;
+            vImg.raycastTarget = false;
+        }
+    }
+
+    private void UpdatePosterCreativeAnimations(float t, float dt)
+    {
+        if (posterGroup == null || posterGroup.alpha <= 0.01f)
+        {
+            return;
+        }
+
+        // Keep the 3D extruded title completely stationary
+        if (title3DRigRect != null)
+        {
+            title3DRigRect.localRotation = Quaternion.identity;
+            title3DRigRect.localScale = Vector3.one;
+        }
+
+        // Subtle warm crimson pulse on the logo artwork face (when image logo is active)
+        if (titleLogoFaceImage != null)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(t * 2.0f);
+            float lum = Mathf.Lerp(0.94f, 1.0f, pulse);
+            titleLogoFaceImage.color = new Color(1f, lum, lum, 1f);
+        }
+
+        // Emissive blood-red pulse on HUNTER face (text fallback)
+        if (titleHunterFaceText != null)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(t * 2.1f);
+            titleHunterFaceText.color = Color.Lerp(
+                new Color(0.84f, 0.14f, 0.12f, 1f),
+                new Color(1.0f, 0.28f, 0.20f, 1f),
+                pulse);
+        }
+
+        // Pulsing diagonal crimson claw slashes beside ZOMBIE
+        if (posterClawSlashRect != null && posterClawSlashImage != null)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(t * 2.4f + 0.7f);
+            float sc = Mathf.Lerp(0.96f, 1.07f, pulse);
+            posterClawSlashRect.localScale = new Vector3(sc, sc, 1f);
+            posterClawSlashImage.color = new Color(0.96f, 0.18f, 0.14f, Mathf.Lerp(0.76f, 1.0f, pulse));
+        }
+
+        // Sliding crimson sheen along the divider line beneath the title
+        if (posterAccentRuleFillRect != null)
+        {
+            float sweep = Mathf.Repeat(t * 0.36f, 1f);
+            posterAccentRuleFillRect.anchoredPosition = new Vector2(Mathf.Lerp(-70f, 610f, sweep), 0f);
+        }
+
+        // Gentle biohazard warning pulse
+        if (posterBiohazardImage != null)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(t * 1.8f);
+            posterBiohazardImage.color = new Color(0.90f, 0.18f, 0.15f, Mathf.Lerp(0.68f, 1.0f, pulse));
+        }
+
+        UpdateEmberLayer(posterEmbers, t, dt, 1080f);
+    }
+
+    private void UpdateModeSelectCreativeAnimations(float t, float dt)
+    {
+        if (modeSelectGroup == null || modeSelectGroup.alpha <= 0.01f)
+        {
+            return;
+        }
+
+        if (modeSelectAccentSweepRect != null)
+        {
+            float sweep = Mathf.Repeat(t * 0.28f, 1f);
+            modeSelectAccentSweepRect.anchoredPosition = new Vector2(Mathf.Lerp(-120f, 1260f, sweep), 0f);
+        }
+
+        if (headerClawSlashRect != null && headerClawSlashImage != null)
+        {
+            float pulse = 0.5f + 0.5f * Mathf.Sin(t * 2.2f);
+            float sc = Mathf.Lerp(0.96f, 1.06f, pulse);
+            headerClawSlashRect.localScale = new Vector3(sc, sc, 1f);
+            headerClawSlashImage.color = new Color(0.94f, 0.18f, 0.14f, Mathf.Lerp(0.76f, 1.0f, pulse));
+        }
+
+        if (singlePlayerIconRect != null)
+        {
+            singlePlayerIconRect.anchoredPosition = new Vector2(18f, 10f);
+        }
+
+        UpdateEmberLayer(modeSelectEmbers, t, dt, 1080f);
+    }
+
+    private static void UpdateEmberLayer(EmberParticle[] particles, float t, float dt, float spanHeight)
+    {
+        if (particles == null)
+        {
+            return;
+        }
+
+        float halfH = spanHeight * 0.5f + 24f;
+        for (int i = 0; i < particles.Length; i++)
+        {
+            EmberParticle p = particles[i];
+            if (p.Rect == null) continue;
+
+            Vector2 pos = p.Rect.anchoredPosition;
+            pos.y += p.Speed * dt;
+            if (pos.y > halfH)
+            {
+                pos.y = -halfH;
+            }
+            pos.x = p.BaseX + Mathf.Sin(t * p.DriftFreq + p.Phase) * p.DriftAmp;
+            p.Rect.anchoredPosition = pos;
+
+            if (p.Image != null)
+            {
+                float normY = Mathf.InverseLerp(-halfH, halfH, pos.y);
+                float fadeEdge = Mathf.Clamp01(normY * 4f) * Mathf.Clamp01((1f - normY) * 2.4f);
+                float flicker = 0.72f + 0.28f * Mathf.Sin(t * 3.6f + p.Phase);
+                Color c = p.BaseColor;
+                c.a = p.BaseAlpha * fadeEdge * flicker;
+                p.Image.color = c;
+            }
+        }
     }
 
     private static UnityEngine.UI.Image CreateSlicedImage(Transform parent, string name, Sprite sprite, Color color, bool raycastTarget)
