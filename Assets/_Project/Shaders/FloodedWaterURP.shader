@@ -27,7 +27,7 @@ Shader "Shoot/FloodedWaterURP"
 
         Blend SrcAlpha OneMinusSrcAlpha
         ZWrite Off
-        Cull Back
+        Cull Off
 
         Pass
         {
@@ -108,7 +108,7 @@ Shader "Shoot/FloodedWaterURP"
                 return OUT;
             }
 
-            half4 frag(Varyings IN) : SV_Target
+            half4 frag(Varyings IN, bool isFrontFace : SV_IsFrontFace) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(IN);
                 half3 n1 = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, IN.uvA), _BumpScale);
@@ -118,12 +118,32 @@ Shader "Shoot/FloodedWaterURP"
                 half3 ripple = normalize(half3(n1.x + n2.x, 1.0h, n1.y + n2.y));
                 half3 N = normalize(IN.normalWS * 0.35h + ripple * 0.65h);
                 half3 V = normalize(GetWorldSpaceNormalizeViewDir(IN.positionWS));
+                Light mainLight = GetMainLight();
+                half3 L = normalize(mainLight.direction);
+
+                if (!isFrontFace)
+                {
+                    // Viewed from underwater: flip normal downward and approximate Snell's Window
+                    // (bright refracted sky overhead, dark internally-reflected water at grazing angles).
+                    N = -N;
+                    half underNdotV = saturate(dot(N, V));
+                    half snellWindow = smoothstep(0.32h, 0.72h, underNdotV);
+                    half shimmer = saturate((n1.x + n2.y) * 0.5h + 0.5h);
+
+                    half3 refractedSky = lerp(_ShallowColor.rgb * 1.35h, _SkyColor.rgb * 1.05h, 0.55h + shimmer * 0.25h);
+                    refractedSky += mainLight.color * pow(max(saturate(dot(-V, -L)), 1e-4h), 24.0h) * 0.45h;
+
+                    half3 reflectedDeep = lerp(_DeepColor.rgb * 0.85h, _ShallowColor.rgb * 0.65h, shimmer * 0.35h);
+                    half3 underCol = lerp(reflectedDeep, refractedSky, snellWindow);
+                    underCol = MixFog(underCol, IN.fogFactor);
+
+                    half underAlpha = lerp(0.92h, 0.62h, snellWindow);
+                    return half4(underCol, underAlpha);
+                }
 
                 half ndotv = saturate(dot(N, V));
                 half fresnel = 0.04h + 0.96h * pow(1.0h - ndotv, 4.0h);
 
-                Light mainLight = GetMainLight();
-                half3 L = normalize(mainLight.direction);
                 half3 H = normalize(L + V);
 
                 half ndotl = saturate(dot(N, L));

@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 /// <summary>
 /// Responsive 360-degree third-person follow camera using GameInput and GameSettings.
@@ -26,6 +27,12 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float zoomLookScale = 0.55f;
     [SerializeField] private float zoomSpeed = 10f;
 
+    [Header("Underwater visuals")]
+    [SerializeField] private Color underwaterFogColor = new Color(0.055f, 0.165f, 0.185f, 1f);
+    [SerializeField] private float underwaterFogDensity = 0.085f;
+    [SerializeField] private Color underwaterTintColor = new Color(0.04f, 0.22f, 0.26f, 0.36f);
+    [SerializeField] private float underwaterBlendSpeed = 12f;
+
     private HumanController targetController;
     private Camera cam;
     private float yaw;
@@ -33,6 +40,16 @@ public class ThirdPersonCamera : MonoBehaviour
     private float currentHeightOffset;
     private float baseFieldOfView;
     private float zoomBlend;
+
+    private bool isUnderwater;
+    private float underwaterBlend;
+    private bool savedFogState;
+    private bool savedFogEnabled;
+    private FogMode savedFogMode;
+    private Color savedFogColor;
+    private float savedFogDensity;
+    private GameObject underwaterOverlayObject;
+    private Image underwaterOverlayImage;
 
     public bool IsZoomed { get; private set; }
     public bool BlockInput { get; set; }
@@ -135,6 +152,123 @@ public class ThirdPersonCamera : MonoBehaviour
         float t = 1f - Mathf.Exp(-followSmoothness * dt);
         transform.position = Vector3.Lerp(transform.position, desiredPosition, t);
         transform.rotation = rotation;
+
+        UpdateUnderwaterVisuals(dt);
+    }
+
+    private void OnDisable()
+    {
+        RestoreFogIfSaved();
+        if (underwaterOverlayObject != null)
+        {
+            underwaterOverlayObject.SetActive(false);
+        }
+        isUnderwater = false;
+        underwaterBlend = 0f;
+    }
+
+    private void OnDestroy()
+    {
+        RestoreFogIfSaved();
+        if (underwaterOverlayObject != null)
+        {
+            Destroy(underwaterOverlayObject);
+            underwaterOverlayObject = null;
+            underwaterOverlayImage = null;
+        }
+    }
+
+    private void UpdateUnderwaterVisuals(float dt)
+    {
+        bool nowUnderwater = FloodedGroundsBackground.HasWater
+                             && FloodedGroundsBackground.TryGetWaterSurfaceAt(transform.position, out float surfaceY)
+                             && transform.position.y < surfaceY - 0.02f;
+
+        if (nowUnderwater != isUnderwater)
+        {
+            isUnderwater = nowUnderwater;
+            if (isUnderwater)
+            {
+                SaveCurrentFog();
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogColor = underwaterFogColor;
+                RenderSettings.fogDensity = underwaterFogDensity;
+                EnsureUnderwaterOverlay();
+            }
+            else
+            {
+                RestoreFogIfSaved();
+            }
+        }
+
+        float targetBlend = isUnderwater ? 1f : 0f;
+        underwaterBlend = Mathf.MoveTowards(underwaterBlend, targetBlend, underwaterBlendSpeed * dt);
+
+        if (isUnderwater)
+        {
+            RenderSettings.fogColor = Color.Lerp(savedFogColor, underwaterFogColor, underwaterBlend);
+            RenderSettings.fogDensity = Mathf.Lerp(savedFogDensity, underwaterFogDensity, underwaterBlend);
+        }
+
+        if (underwaterOverlayImage != null)
+        {
+            bool showOverlay = underwaterBlend > 0.005f;
+            if (underwaterOverlayObject.activeSelf != showOverlay)
+            {
+                underwaterOverlayObject.SetActive(showOverlay);
+            }
+            if (showOverlay)
+            {
+                Color c = underwaterTintColor;
+                c.a = underwaterTintColor.a * underwaterBlend;
+                underwaterOverlayImage.color = c;
+            }
+        }
+    }
+
+    private void SaveCurrentFog()
+    {
+        if (savedFogState) return;
+        savedFogEnabled = RenderSettings.fog;
+        savedFogMode = RenderSettings.fogMode;
+        savedFogColor = RenderSettings.fogColor;
+        savedFogDensity = RenderSettings.fogDensity;
+        savedFogState = true;
+    }
+
+    private void RestoreFogIfSaved()
+    {
+        if (!savedFogState) return;
+        RenderSettings.fog = savedFogEnabled;
+        RenderSettings.fogMode = savedFogMode;
+        RenderSettings.fogColor = savedFogColor;
+        RenderSettings.fogDensity = savedFogDensity;
+        savedFogState = false;
+    }
+
+    private void EnsureUnderwaterOverlay()
+    {
+        if (underwaterOverlayObject != null) return;
+
+        underwaterOverlayObject = new GameObject("UnderwaterOverlayCanvas", typeof(RectTransform), typeof(Canvas));
+        Canvas canvas = underwaterOverlayObject.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = -100;
+
+        GameObject imgObj = new GameObject("Tint", typeof(RectTransform), typeof(Image));
+        imgObj.transform.SetParent(underwaterOverlayObject.transform, false);
+        RectTransform rect = imgObj.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        underwaterOverlayImage = imgObj.GetComponent<Image>();
+        underwaterOverlayImage.raycastTarget = false;
+        Color c = underwaterTintColor;
+        c.a = 0f;
+        underwaterOverlayImage.color = c;
     }
 
     private void SnapToTarget()

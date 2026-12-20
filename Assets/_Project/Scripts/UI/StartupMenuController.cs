@@ -64,6 +64,7 @@ public class StartupMenuController : MonoBehaviour
     private TextMeshProUGUI deploymentSummaryText;
 
     private UnityEngine.UI.Button playNowButton;
+    private UnityEngine.UI.Button exitButton;
     private UnityEngine.UI.Button backButton;
     private UnityEngine.UI.Button singlePlayerButton;
     private UnityEngine.UI.Button multiplayerButton;
@@ -390,6 +391,21 @@ public class StartupMenuController : MonoBehaviour
         PlayUiClick(confirm: true);
         OnPlayNowClicked?.Invoke();
         ShowModeSelectPage();
+    }
+
+    private void HandleExitClicked()
+    {
+        if (currentPage != StartupPage.Poster)
+        {
+            return;
+        }
+
+        PlayUiClick(confirm: false);
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
     }
 
     private void HandleBackClicked()
@@ -928,6 +944,9 @@ public class StartupMenuController : MonoBehaviour
         zoneTag.text = "QUARANTINE SECTOR  •  FLOODED GROUNDS";
         zoneTag.characterSpacing = 4f;
         zoneTag.color = StartupMenuTheme.TextMuted;
+
+        // Bottom-right EXIT button
+        exitButton = CreateSubtleExitButton(posterContainerRect, new Vector2(-96f, 34f), HandleExitClicked);
     }
 
     private void BuildModeSelectPage()
@@ -1232,13 +1251,12 @@ public class StartupMenuController : MonoBehaviour
         singlePlayerAccentBar.color = StartupMenuTheme.AccentAmber;
         singlePlayerAccentBar.raycastTarget = false;
 
-        // Status Pill (top-right): AVAILABLE
+        // Status label (top-right): AVAILABLE
         CreateStatusPill(
             rect,
             "AvailablePill",
             "AVAILABLE",
             null,
-            StartupMenuTheme.AvailableGreenSoft,
             StartupMenuTheme.AvailableGreen,
             showDot: true);
 
@@ -1340,13 +1358,12 @@ public class StartupMenuController : MonoBehaviour
         UnityEngine.UI.Image cardBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, StartupMenuTheme.BorderDisabled, false);
         StretchFull(cardBorder.rectTransform);
 
-        // Status Pill (top-right): Lock Icon + COMING SOON
+        // Status label (top-right): Lock Icon + COMING SOON
         CreateStatusPill(
             rect,
             "ComingSoonPill",
             "COMING SOON",
             theme.LockIcon,
-            new Color(0.14f, 0.16f, 0.20f, 0.90f),
             new Color(0.86f, 0.62f, 0.24f, 0.85f),
             showDot: false);
 
@@ -1429,7 +1446,6 @@ public class StartupMenuController : MonoBehaviour
         string pillName,
         string text,
         Sprite iconSprite,
-        Color pillBgColor,
         Color foregroundColor,
         bool showDot)
     {
@@ -1441,9 +1457,6 @@ public class StartupMenuController : MonoBehaviour
         pillRect.pivot = new Vector2(1f, 1f);
         pillRect.anchoredPosition = new Vector2(-24f, -26f);
         pillRect.sizeDelta = new Vector2(iconSprite != null ? 168f : 140f, 32f);
-
-        UnityEngine.UI.Image bg = CreateSlicedImage(pillRect, "PillBg", theme.PillSprite, pillBgColor, false);
-        StretchFull(bg.rectTransform);
 
         float textLeftOffset = 14f;
         if (iconSprite != null)
@@ -1874,6 +1887,54 @@ public class StartupMenuController : MonoBehaviour
             new Color(0.06f, 0.08f, 0.11f, 0.95f),
             new Color(1f, 1f, 1f, 0.20f),
             StartupMenuTheme.BorderHover,
+            hoverScale: 1.03f,
+            pressScale: 0.97f,
+            onHoverCue: () => PlayUiClick(confirm: false));
+
+        return button;
+    }
+
+    private UnityEngine.UI.Button CreateSubtleExitButton(RectTransform parent, Vector2 position, Action onClick)
+    {
+        GameObject btnObj = new GameObject("ExitButton", typeof(RectTransform));
+        btnObj.transform.SetParent(parent, false);
+        RectTransform rect = btnObj.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(1f, 0f);
+        rect.anchorMax = new Vector2(1f, 0f);
+        rect.pivot = new Vector2(1f, 0f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = new Vector2(148f, 48f);
+
+        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, new Color(0.08f, 0.10f, 0.14f, 0.90f), true);
+        StretchFull(bg.rectTransform);
+        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.20f), false);
+        StretchFull(border.rectTransform);
+
+        TextMeshProUGUI label = CreateText(
+            rect,
+            "Label",
+            theme.DisplayFont,
+            20f,
+            new Vector2(0.5f, 0.5f),
+            Vector2.zero,
+            new Vector2(132f, 40f),
+            TextAlignmentOptions.Center);
+        label.text = "EXIT";
+        label.characterSpacing = 4f;
+        label.color = StartupMenuTheme.TextPrimary;
+
+        UnityEngine.UI.Button button = btnObj.AddComponent<UnityEngine.UI.Button>();
+        button.targetGraphic = bg;
+        button.transition = Selectable.Transition.None;
+        button.onClick.AddListener(() => onClick?.Invoke());
+
+        MenuButtonVisual visual = btnObj.AddComponent<MenuButtonVisual>();
+        visual.Configure(button, bg, border,
+            new Color(0.08f, 0.10f, 0.14f, 0.90f),
+            new Color(0.45f, 0.12f, 0.12f, 0.95f),
+            new Color(0.32f, 0.08f, 0.08f, 0.95f),
+            new Color(1f, 1f, 1f, 0.20f),
+            StartupMenuTheme.PrimaryCrimsonBorder,
             hoverScale: 1.03f,
             pressScale: 0.97f,
             onHoverCue: () => PlayUiClick(confirm: false));

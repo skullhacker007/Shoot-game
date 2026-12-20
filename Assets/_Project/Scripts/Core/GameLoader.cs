@@ -157,11 +157,6 @@ public class GameLoader : MonoBehaviour
                 ? LoadSceneMode.Additive
                 : LoadSceneMode.Single;
 
-            if (sampleLoadMode == LoadSceneMode.Additive)
-            {
-                DisableOtherSceneCamerasAndListeners(default);
-            }
-
             AsyncOperation sampleLoad = SceneManager.LoadSceneAsync(SampleScenePath, sampleLoadMode);
             if (sampleLoad == null)
             {

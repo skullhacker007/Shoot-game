@@ -78,7 +78,6 @@ public class HumanController : MonoBehaviour
     private float airborneTime;
     private float swimPhase;
     private float crawlPhase;
-    private float nextSwimSplashTime;
     private float crouchBlend;
     private float proneBlend;
     private float proneBellyBlend;
@@ -317,7 +316,6 @@ public class HumanController : MonoBehaviour
             {
                 currentStance = StanceMode.Swimming;
                 verticalVelocity = 0f;
-                GameAudio.PlayWaterSplash(transform.position, true);
             }
         }
         else if (currentStance == StanceMode.Swimming)
@@ -399,11 +397,6 @@ public class HumanController : MonoBehaviour
         controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
 
         swimPhase += dt * (targetSpeed > 0.2f ? (2.4f + targetSpeed * 1.15f) : 1.7f);
-        if (targetSpeed > 0.3f && Time.time >= nextSwimSplashTime)
-        {
-            nextSwimSplashTime = Time.time + Mathf.Lerp(0.85f, 0.52f, Mathf.Clamp01(targetSpeed / fastSwimSpeed));
-            GameAudio.PlayWaterSplash(transform.position + Vector3.up * 0.8f, false);
-        }
     }
 
     private void EnforceTerrainBoundsAndWaterSurface()
