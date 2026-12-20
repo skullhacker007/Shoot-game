@@ -24,6 +24,8 @@ public class StartupMenuController : MonoBehaviour
 
     private const string PosterResourcePath = GameConstants.PosterResourcePath;
     private const string BackdropResourcePath = GameConstants.BackdropResourcePath;
+    private const string MenuMusicResourcePath = "Audio/twd";
+    private const float MenuMusicVolume = 0.18f;
     private const float PageTransitionDuration = 0.28f;
 
     private static readonly string[] SurvivalFieldTips =
@@ -33,7 +35,6 @@ public class StartupMenuController : MonoBehaviour
         "TIP: Press F to inject a healing syringe and restore 10% health.",
         "TIP: Zombies cannot pursue into deep water—use flooded channels to break contact.",
         "TIP: Search wooden houses and porches for rifles, shotguns, melee weapons, and syringes.",
-        "TIP: Press E near the parked motorcycle to mount and outrun incoming hordes.",
     };
 
     private StartupMenuTheme theme;
@@ -86,6 +87,8 @@ public class StartupMenuController : MonoBehaviour
     private RectTransform loadingReticleRect;
 
     private AudioSource uiAudioSource;
+    private AudioSource menuMusicSource;
+    private AudioClip menuMusicClip;
     private AudioClip hoverTickClip;
     private AudioClip confirmClickClip;
 
@@ -132,6 +135,7 @@ public class StartupMenuController : MonoBehaviour
         else
         {
             ShowPosterPage(immediate: true);
+            StartMenuMusic();
         }
     }
 
@@ -212,6 +216,7 @@ public class StartupMenuController : MonoBehaviour
 
         float elapsed = 0f;
         float startAlpha = rootGroup.alpha;
+        float startMusicVolume = menuMusicSource != null ? menuMusicSource.volume : 0f;
         while (elapsed < duration)
         {
             if (rootGroup == null || canvasObject == null)
@@ -221,7 +226,12 @@ public class StartupMenuController : MonoBehaviour
             }
             elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, duration));
-            rootGroup.alpha = Mathf.Lerp(startAlpha, 0f, t * t * (3f - 2f * t));
+            float smooth = t * t * (3f - 2f * t);
+            rootGroup.alpha = Mathf.Lerp(startAlpha, 0f, smooth);
+            if (menuMusicSource != null)
+            {
+                menuMusicSource.volume = Mathf.Lerp(startMusicVolume, 0f, smooth);
+            }
             yield return null;
         }
 
@@ -266,6 +276,13 @@ public class StartupMenuController : MonoBehaviour
             Destroy(hoverTickClip);
             hoverTickClip = null;
         }
+        if (menuMusicSource != null)
+        {
+            menuMusicSource.Stop();
+            Destroy(menuMusicSource);
+            menuMusicSource = null;
+        }
+        menuMusicClip = null;
         if (uiAudioSource != null)
         {
             Destroy(uiAudioSource);
@@ -732,6 +749,43 @@ public class StartupMenuController : MonoBehaviour
 
         hoverTickClip = SynthesizeUiTone("MenuHoverTick", 0.025f, 760f, 440f, 0.28f);
         confirmClickClip = SynthesizeUiTone("MenuConfirmClick", 0.065f, 340f, 110f, 0.52f);
+    }
+
+    private void StartMenuMusic()
+    {
+        if (menuMusicSource != null && menuMusicSource.isPlaying)
+        {
+            return;
+        }
+
+        if (menuMusicClip == null)
+        {
+            menuMusicClip = Resources.Load<AudioClip>(MenuMusicResourcePath);
+        }
+
+        if (menuMusicClip == null)
+        {
+            return;
+        }
+
+        if (menuMusicClip.loadState == AudioDataLoadState.Unloaded)
+        {
+            menuMusicClip.LoadAudioData();
+        }
+
+        if (menuMusicSource == null)
+        {
+            menuMusicSource = gameObject.AddComponent<AudioSource>();
+            menuMusicSource.playOnAwake = false;
+            menuMusicSource.loop = true;
+            menuMusicSource.spatialBlend = 0f;
+            menuMusicSource.ignoreListenerPause = true;
+        }
+
+        menuMusicSource.clip = menuMusicClip;
+        menuMusicSource.volume = MenuMusicVolume;
+        menuMusicSource.time = 0f;
+        menuMusicSource.Play();
     }
 
     private void PlayUiClick(bool confirm)

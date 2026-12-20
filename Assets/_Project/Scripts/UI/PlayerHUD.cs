@@ -14,7 +14,7 @@ using UnityEngine.UI;
 public class PlayerHUD : MonoBehaviour
 {
     private const float MinimapCardWidth = 212f;
-    private const float MinimapCardHeight = 252f;
+    private const float MinimapCardHeight = 226f;
     private const float MinimapViewportSize = 188f;
 
     private static readonly Color PanelBgColor = new Color(0.06f, 0.08f, 0.11f, 0.78f);
@@ -28,7 +28,6 @@ public class PlayerHUD : MonoBehaviour
     private static readonly Color AmmoActiveColor = new Color(0.96f, 0.79f, 0.30f, 1f);
     private static readonly Color ZombieIconColor = new Color(0.92f, 0.38f, 0.36f, 1f);
     private static readonly Color PlayerMarkerColor = new Color(0.34f, 0.92f, 1.00f, 1f);
-    private static readonly string[] CompassOctants = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
 
     private TMP_FontAsset hudFont;
     private TMP_FontAsset displayFont;
@@ -40,7 +39,6 @@ public class PlayerHUD : MonoBehaviour
     private TextMeshProUGUI zombieKillCountText;
     private TextMeshProUGUI reloadText;
     private TextMeshProUGUI mapCoordsText;
-    private TextMeshProUGUI bikeStatusText;
     private TextMeshProUGUI gameOverSubText;
     private TextMeshProUGUI sensValueText;
     private TextMeshProUGUI volValueText;
@@ -53,7 +51,6 @@ public class PlayerHUD : MonoBehaviour
     private Image medicalIconImage;
     private Image bulletIconImage;
     private Image zombieIconImage;
-    private Image bikeFooterIconImage;
     private RectTransform healthFillRect;
     private Image healthFillImage;
     private Image healthAccentImage;
@@ -65,16 +62,12 @@ public class PlayerHUD : MonoBehaviour
     private RawImage minimapImage;
     private RectTransform minimapSurfaceRect;
     private RectTransform playerMarkerRect;
-    private RectTransform bikeMarkerRect;
-    private Image bikeMarkerImage;
     private Texture2D minimapTexture;
 
     private Sprite medicalSprite;
     private Sprite bulletSprite;
     private Sprite zombieSprite;
     private Sprite playerArrowSprite;
-    private Sprite bikePinSprite;
-    private Sprite bikeBadgeSprite;
     private Sprite pausePanelSprite;
     private Sprite pauseBorderSprite;
     private Sprite pausePillSprite;
@@ -97,9 +90,6 @@ public class PlayerHUD : MonoBehaviour
     private bool minimapBaked;
     private int lastCoordX = int.MinValue;
     private int lastCoordZ = int.MinValue;
-    private int lastBikeMeters = int.MinValue;
-    private int lastBikeOctant = -1;
-    private int lastBikeState = -1;
 
     private float targetHealthRatio = 1f;
     private float displayedHealthRatio = 1f;
@@ -133,8 +123,6 @@ public class PlayerHUD : MonoBehaviour
         HudSpriteFactory.DestroySprite(bulletSprite);
         HudSpriteFactory.DestroySprite(zombieSprite);
         HudSpriteFactory.DestroySprite(playerArrowSprite);
-        HudSpriteFactory.DestroySprite(bikePinSprite);
-        HudSpriteFactory.DestroySprite(bikeBadgeSprite);
         HudSpriteFactory.DestroySprite(pausePanelSprite);
         HudSpriteFactory.DestroySprite(pauseBorderSprite);
         HudSpriteFactory.DestroySprite(pausePillSprite);
@@ -281,7 +269,6 @@ public class PlayerHUD : MonoBehaviour
         boundPlayerTransform = null;
         lastCoordX = int.MinValue;
         lastCoordZ = int.MinValue;
-        lastBikeState = -1;
         ZombieSpawner.KillsChanged -= OnKillsChanged;
         ZombieSpawner.WaveChanged -= OnWaveChanged;
     }
@@ -443,11 +430,6 @@ public class PlayerHUD : MonoBehaviour
         Time.timeScale = 1f;
         AudioListener.pause = false;
         if (pausePanel != null) pausePanel.SetActive(false);
-
-        if (MotorcycleInteractable.ActiveInstance != null)
-        {
-            MotorcycleInteractable.ActiveInstance.ForceDismountOnDeath();
-        }
 
         // Disable all weapons and interaction immediately.
         if (boundWeapons != null)
@@ -1284,18 +1266,6 @@ public class PlayerHUD : MonoBehaviour
         minimapImage.texture = minimapTexture;
         minimapImage.raycastTarget = false;
 
-        bikePinSprite = HudSpriteFactory.CreateBikeStarSprite();
-        GameObject bikeMarkerObj = new GameObject("BikeMarker", typeof(RectTransform), typeof(Image));
-        bikeMarkerObj.transform.SetParent(minimapSurfaceRect, false);
-        bikeMarkerRect = bikeMarkerObj.GetComponent<RectTransform>();
-        bikeMarkerRect.sizeDelta = new Vector2(13f, 13f);
-        bikeMarkerImage = bikeMarkerObj.GetComponent<Image>();
-        bikeMarkerImage.sprite = bikePinSprite;
-        bikeMarkerImage.color = AmmoActiveColor;
-        bikeMarkerImage.preserveAspect = true;
-        bikeMarkerImage.raycastTarget = false;
-        bikeMarkerObj.SetActive(false);
-
         playerArrowSprite = HudSpriteFactory.CreatePlayerArrowSprite();
         GameObject playerMarkerObj = new GameObject("PlayerMarker", typeof(RectTransform), typeof(Image));
         playerMarkerObj.transform.SetParent(minimapSurfaceRect, false);
@@ -1320,25 +1290,6 @@ public class PlayerHUD : MonoBehaviour
         var northText = CreateText(northBgRect, "NText", 10f, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(18f, 14f), TextAlignmentOptions.Center);
         northText.text = "N";
         northText.color = AccentCyanColor;
-
-        bikeBadgeSprite = HudSpriteFactory.CreateBikeBadgeSprite();
-        GameObject bikeIconObj = new GameObject("BikeFooterIcon", typeof(RectTransform), typeof(Image));
-        bikeIconObj.transform.SetParent(mapCard, false);
-        RectTransform bikeIconRect = bikeIconObj.GetComponent<RectTransform>();
-        bikeIconRect.anchorMin = new Vector2(0f, 1f);
-        bikeIconRect.anchorMax = new Vector2(0f, 1f);
-        bikeIconRect.pivot = new Vector2(0f, 0.5f);
-        bikeIconRect.anchoredPosition = new Vector2(10f, -234f);
-        bikeIconRect.sizeDelta = new Vector2(18f, 18f);
-        bikeFooterIconImage = bikeIconObj.GetComponent<Image>();
-        bikeFooterIconImage.sprite = bikeBadgeSprite;
-        bikeFooterIconImage.color = MutedLabelColor;
-        bikeFooterIconImage.preserveAspect = true;
-        bikeFooterIconImage.raycastTarget = false;
-
-        bikeStatusText = CreateText(mapCard, "BikeStatusText", 13f, new Vector2(0f, 1f), new Vector2(34f, -225f), new Vector2(MinimapCardWidth - 48f, 18f), TextAlignmentOptions.MidlineLeft);
-        bikeStatusText.text = "BIKE  SCANNING";
-        bikeStatusText.color = MutedLabelColor;
     }
 
     private void UpdateLocationMinimap()
@@ -1365,21 +1316,10 @@ public class PlayerHUD : MonoBehaviour
         Vector3 playerPos = boundPlayerTransform.position;
         playerMarkerRect.anchoredPosition = WorldToMapLocal(playerPos);
 
-        MotorcycleInteractable bike = MotorcycleInteractable.ActiveInstance;
-        bool ridingBike = bike != null && bike.IsOccupied;
-
-        float headingYaw;
-        if (ridingBike)
-        {
-            headingYaw = bike.transform.eulerAngles.y;
-        }
-        else
-        {
-            if (cachedMainCamera == null || !cachedMainCamera.isActiveAndEnabled) cachedMainCamera = Camera.main;
-            Vector3 fwd = cachedMainCamera != null ? cachedMainCamera.transform.forward : boundPlayerTransform.forward;
-            fwd.y = 0f;
-            headingYaw = fwd.sqrMagnitude > 0.0001f ? Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg : boundPlayerTransform.eulerAngles.y;
-        }
+        if (cachedMainCamera == null || !cachedMainCamera.isActiveAndEnabled) cachedMainCamera = Camera.main;
+        Vector3 fwd = cachedMainCamera != null ? cachedMainCamera.transform.forward : boundPlayerTransform.forward;
+        fwd.y = 0f;
+        float headingYaw = fwd.sqrMagnitude > 0.0001f ? Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg : boundPlayerTransform.eulerAngles.y;
         playerMarkerRect.localRotation = Quaternion.Euler(0f, 0f, -headingYaw);
 
         int ix = Mathf.RoundToInt(playerPos.x);
@@ -1388,47 +1328,6 @@ public class PlayerHUD : MonoBehaviour
         {
             lastCoordX = ix; lastCoordZ = iz;
             if (mapCoordsText != null) mapCoordsText.text = $"{ix}, {iz}";
-        }
-
-        if (bike == null)
-        {
-            if (bikeMarkerRect != null && bikeMarkerRect.gameObject.activeSelf) bikeMarkerRect.gameObject.SetActive(false);
-            if (lastBikeState != 0)
-            {
-                lastBikeState = 0;
-                if (bikeFooterIconImage != null) bikeFooterIconImage.color = MutedLabelColor;
-                if (bikeStatusText != null) { bikeStatusText.text = "BIKE  SCANNING"; bikeStatusText.color = MutedLabelColor; }
-            }
-            return;
-        }
-
-        if (ridingBike)
-        {
-            if (bikeMarkerRect != null && bikeMarkerRect.gameObject.activeSelf) bikeMarkerRect.gameObject.SetActive(false);
-            if (lastBikeState != 2)
-            {
-                lastBikeState = 2;
-                if (bikeFooterIconImage != null) bikeFooterIconImage.color = HealthyBarColor;
-                if (bikeStatusText != null) { bikeStatusText.text = "ON BIKE"; bikeStatusText.color = HealthyBarColor; }
-            }
-            return;
-        }
-
-        Vector3 bikePos = bike.transform.position;
-        if (bikeMarkerRect != null)
-        {
-            if (!bikeMarkerRect.gameObject.activeSelf) bikeMarkerRect.gameObject.SetActive(true);
-            bikeMarkerRect.anchoredPosition = WorldToMapLocal(bikePos);
-        }
-
-        Vector2 deltaXZ = new Vector2(bikePos.x - playerPos.x, bikePos.z - playerPos.z);
-        int meters = Mathf.RoundToInt(deltaXZ.magnitude);
-        int octant = GetCompassOctantIndex(deltaXZ);
-        if (lastBikeState != 1 || meters != lastBikeMeters || octant != lastBikeOctant)
-        {
-            lastBikeState = 1; lastBikeMeters = meters; lastBikeOctant = octant;
-            if (bikeFooterIconImage != null) bikeFooterIconImage.color = AmmoActiveColor;
-            if (bikeStatusText != null) { bikeStatusText.text = $"BIKE  {meters}m {CompassOctants[octant]}"; bikeStatusText.color = Color.white; }
         }
     }
 
@@ -1440,13 +1339,5 @@ public class PlayerHUD : MonoBehaviour
         float w = rect.width > 1f ? rect.width : (MinimapViewportSize - 2f);
         float h = rect.height > 1f ? rect.height : (MinimapViewportSize - 2f);
         return new Vector2((u - 0.5f) * w, (v - 0.5f) * h);
-    }
-
-    private static int GetCompassOctantIndex(Vector2 deltaXZ)
-    {
-        if (deltaXZ.sqrMagnitude < 0.01f) return 0;
-        float angle = Mathf.Atan2(deltaXZ.x, deltaXZ.y) * Mathf.Rad2Deg;
-        if (angle < 0f) angle += 360f;
-        return Mathf.RoundToInt(angle / 45f) % 8;
     }
 }

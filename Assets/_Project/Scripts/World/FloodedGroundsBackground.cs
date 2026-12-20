@@ -707,7 +707,6 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
 
         PlaceSyringesThroughoutScene(fallbackOrigin);
-        PlaceMotorcycleOnOpenGround(fallbackOrigin);
 
         WeaponPickup[] pickups = FindObjectsByType<WeaponPickup>(FindObjectsSortMode.None);
         if (pickups.Length == 0) return;
@@ -743,29 +742,6 @@ public class FloodedGroundsBackground : MonoBehaviour
 
             pickups[i].PlaceOnSurface(surfaceSpot);
         }
-    }
-
-    private static void PlaceMotorcycleOnOpenGround(Vector3 fallbackOrigin)
-    {
-        if (MotorcycleInteractable.ActiveInstance != null)
-        {
-            return;
-        }
-
-        const float minDistance = 60f;
-        float minSq = minDistance * minDistance;
-
-        Vector3 spot = SampleGroundPosition(fallbackOrigin + Vector3.forward * minDistance);
-        for (int i = 0; i < OpenGroundSpots.Count; i++)
-        {
-            if ((OpenGroundSpots[i] - fallbackOrigin).sqrMagnitude >= minSq)
-            {
-                spot = OpenGroundSpots[i];
-                break;
-            }
-        }
-
-        MotorcycleInteractable.Create(spot);
     }
 
     private static void PlaceSyringesThroughoutScene(Vector3 fallbackOrigin)

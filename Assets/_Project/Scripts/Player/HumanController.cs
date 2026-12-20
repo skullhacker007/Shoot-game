@@ -45,10 +45,16 @@ public class HumanController : MonoBehaviour
     private static readonly int TalkHash = Animator.StringToHash("Talk");
     private static readonly int AttackHash = Animator.StringToHash("Attack");
 
+    private const string SwimAudioResourcePath = "Audio/swiming";
+    private const float SwimAudioVolume = 0.55f;
+
     private Animator animator;
     private CharacterController controller;
     private PlayerWeapons playerWeapons;
     private Camera cachedMainCam;
+    private AudioSource swimAudioSource;
+    private AudioClip swimAudioClip;
+    private bool swimAudioLoadAttempted;
 
     // Cached humanoid bones for clean Prone ('X'), Crouch ('C'), Running, and Swimming poses.
     private Transform hipsBone;
@@ -226,6 +232,7 @@ public class HumanController : MonoBehaviour
 
         CurrentSpeed = targetSpeed;
         currentPlanarVelocity = worldVelocity;
+        UpdateSwimAudio();
 
         if (aimStrafeMode)
         {
@@ -373,6 +380,61 @@ public class HumanController : MonoBehaviour
         proneBellyBlend = Mathf.MoveTowards(proneBellyBlend, wantsBelly ? 1f : 0f, 6f * dt);
     }
 
+    private void UpdateSwimAudio()
+    {
+        bool shouldPlay = currentStance == StanceMode.Swimming && !isDead && currentPlanarVelocity.sqrMagnitude > 0.04f;
+        if (!shouldPlay)
+        {
+            StopSwimAudio();
+            return;
+        }
+
+        if (swimAudioClip == null && !swimAudioLoadAttempted)
+        {
+            swimAudioLoadAttempted = true;
+            swimAudioClip = Resources.Load<AudioClip>(SwimAudioResourcePath);
+            if (swimAudioClip != null && swimAudioClip.loadState == AudioDataLoadState.Unloaded)
+            {
+                swimAudioClip.LoadAudioData();
+            }
+        }
+
+        if (swimAudioClip == null)
+        {
+            return;
+        }
+
+        if (swimAudioSource == null)
+        {
+            swimAudioSource = gameObject.AddComponent<AudioSource>();
+            swimAudioSource.playOnAwake = false;
+            swimAudioSource.loop = true;
+            swimAudioSource.spatialBlend = 0.5f;
+            swimAudioSource.minDistance = 5f;
+            swimAudioSource.maxDistance = 25f;
+            swimAudioSource.volume = SwimAudioVolume;
+            swimAudioSource.clip = swimAudioClip;
+        }
+
+        if (!swimAudioSource.isPlaying)
+        {
+            swimAudioSource.Play();
+        }
+    }
+
+    private void StopSwimAudio()
+    {
+        if (swimAudioSource != null && swimAudioSource.isPlaying)
+        {
+            swimAudioSource.Stop();
+        }
+    }
+
+    private void OnDisable()
+    {
+        StopSwimAudio();
+    }
+
     private void UpdateSwimMotion(Vector3 worldVelocity, float targetSpeed, float dt)
     {
         if (FloodedGroundsBackground.TryGetWaterSurfaceAt(transform.position, out float waterSurfaceY))
@@ -495,6 +557,7 @@ public class HumanController : MonoBehaviour
         }
 
         isDead = true;
+        StopSwimAudio();
         currentStance = StanceMode.Prone;
         crouchBlend = 0f;
         swimBlend = 0f;
@@ -540,6 +603,7 @@ public class HumanController : MonoBehaviour
     /// <summary>Resets stance and locomotion animation when mounting a vehicle.</summary>
     public void ResetForMount()
     {
+        StopSwimAudio();
         currentStance = StanceMode.Standing;
         crouchBlend = 0f;
         proneBlend = 0f;
