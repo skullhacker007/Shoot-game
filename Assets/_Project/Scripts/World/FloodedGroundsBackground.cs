@@ -42,6 +42,10 @@ public class FloodedGroundsBackground : MonoBehaviour
     {
         "Floor", "Wood", "Deck", "Dock", "Bridge", "Porch", "Platform", "Stairs", "Roof"
     };
+    private static readonly string[] SolidObstacleTokens =
+    {
+        "CobbleRock", "BGR_Pipe", "BGR_LargePipe", "BGR_Factory", "Struct_WoodPath"
+    };
 
     public static bool IsEnvironmentReady { get; private set; }
     public static bool HasWater { get; private set; }
@@ -283,6 +287,7 @@ public class FloodedGroundsBackground : MonoBehaviour
                     terrain.terrainData.wavingGrassStrength = 0f;
                     terrain.terrainData.wavingGrassSpeed = 0f;
                     terrain.terrainData.wavingGrassAmount = 0f;
+                    EnsureTerrainTreeColliders(terrain);
                 }
 
                 if (urpTerrain != null && (terrain.materialTemplate == null || terrain.materialTemplate.shader != urpTerrain))
@@ -330,6 +335,7 @@ public class FloodedGroundsBackground : MonoBehaviour
                 }
 
                 EnsureWalkableWoodOrFloorCollider(renderer);
+                EnsureSolidObstacleCollider(renderer);
 
                 Material[] mats = renderer.sharedMaterials;
                 bool changed = false;
@@ -453,6 +459,184 @@ public class FloodedGroundsBackground : MonoBehaviour
         }
     }
 
+    private static void EnsureSolidObstacleCollider(Renderer renderer)
+    {
+        if (renderer == null)
+        {
+            return;
+        }
+
+        string objName = renderer.gameObject.name;
+        if (objName.IndexOf("_LOD1", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("_LOD2", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("_LOD3", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            objName.IndexOf("_LOD4", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return;
+        }
+
+        if (objName.IndexOf("TreeCreator_", System.StringComparison.OrdinalIgnoreCase) >= 0 &&
+            objName.IndexOf("Bush", System.StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            if (renderer.gameObject.GetComponent<Collider>() != null ||
+                renderer.GetComponentInParent<Collider>() != null)
+            {
+                return;
+            }
+
+            Vector3 lossy = renderer.transform.lossyScale;
+            float scaleXZ = Mathf.Max(0.01f, Mathf.Max(Mathf.Abs(lossy.x), Mathf.Abs(lossy.z)));
+            float scaleY = Mathf.Max(0.01f, Mathf.Abs(lossy.y));
+            Bounds bounds = renderer.bounds;
+            if (bounds.size.y < 1.2f)
+            {
+                return;
+            }
+
+            float worldRadius = Mathf.Clamp(Mathf.Min(bounds.size.x, bounds.size.z) * 0.06f, 0.22f, 0.55f);
+            float worldHeight = Mathf.Clamp(bounds.size.y * 0.65f, 2.2f, 5.0f);
+
+            CapsuleCollider trunk = renderer.gameObject.AddComponent<CapsuleCollider>();
+            trunk.direction = 1;
+            trunk.radius = worldRadius / scaleXZ;
+            trunk.height = Mathf.Max(trunk.radius * 2f, worldHeight / scaleY);
+            trunk.center = new Vector3(0f, trunk.height * 0.5f, 0f);
+            return;
+        }
+
+        if (!ContainsAny(objName, SolidObstacleTokens))
+        {
+            return;
+        }
+
+        if (renderer.gameObject.GetComponent<Collider>() != null ||
+            renderer.GetComponentInParent<Collider>() != null)
+        {
+            return;
+        }
+
+        Bounds b = renderer.bounds;
+        if (b.size.y < 0.45f || Mathf.Max(b.size.x, b.size.z) < 0.7f)
+        {
+            return;
+        }
+
+        MeshFilter mf = renderer.GetComponent<MeshFilter>();
+        Mesh sharedMesh = mf != null ? mf.sharedMesh : null;
+        if (sharedMesh == null)
+        {
+            return;
+        }
+
+        Vector3 s = renderer.transform.lossyScale;
+        if (Mathf.Approximately(s.x, 0f) || Mathf.Approximately(s.y, 0f) || Mathf.Approximately(s.z, 0f))
+        {
+            return;
+        }
+
+        bool negativeScale = s.x < 0f || s.y < 0f || s.z < 0f;
+        bool combined = sharedMesh.name.IndexOf("Combined", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        if (!negativeScale && !combined)
+        {
+            renderer.gameObject.AddComponent<BoxCollider>();
+        }
+        else if (sharedMesh.isReadable)
+        {
+            MeshCollider mc = renderer.gameObject.AddComponent<MeshCollider>();
+            mc.sharedMesh = sharedMesh;
+        }
+    }
+
+    private static void EnsureTerrainTreeColliders(Terrain terrain)
+    {
+        if (terrain == null || terrain.terrainData == null || terrain.terrainData.treeInstanceCount <= 0)
+        {
+            return;
+        }
+
+        const string holderName = "RuntimeTerrainTreeColliders";
+        if (terrain.transform.Find(holderName) != null)
+        {
+            return;
+        }
+
+        TerrainData data = terrain.terrainData;
+        TreePrototype[] prototypes = data.treePrototypes;
+        if (prototypes == null || prototypes.Length == 0)
+        {
+            return;
+        }
+
+        bool[] needsCollider = new bool[prototypes.Length];
+        float[] protoRadius = new float[prototypes.Length];
+        float[] protoHeight = new float[prototypes.Length];
+        bool anyNeeded = false;
+
+        for (int i = 0; i < prototypes.Length; i++)
+        {
+            GameObject prefab = prototypes[i].prefab;
+            if (prefab == null)
+            {
+                continue;
+            }
+
+            if (prefab.name.IndexOf("Bush", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                prefab.GetComponentInChildren<Collider>(true) != null)
+            {
+                continue;
+            }
+
+            needsCollider[i] = true;
+            protoRadius[i] = 0.34f;
+            protoHeight[i] = 4.0f;
+            anyNeeded = true;
+        }
+
+        if (!anyNeeded)
+        {
+            return;
+        }
+
+        GameObject holder = new GameObject(holderName);
+        holder.transform.SetParent(terrain.transform, false);
+        int envLayer = GameLayers.EnvironmentLayer;
+        if (envLayer >= 0)
+        {
+            holder.layer = envLayer;
+        }
+
+        Vector3 terrainSize = data.size;
+        TreeInstance[] instances = data.treeInstances;
+        for (int i = 0; i < instances.Length; i++)
+        {
+            TreeInstance inst = instances[i];
+            int idx = inst.prototypeIndex;
+            if (idx < 0 || idx >= needsCollider.Length || !needsCollider[idx])
+            {
+                continue;
+            }
+
+            Vector3 localPos = new Vector3(
+                inst.position.x * terrainSize.x,
+                inst.position.y * terrainSize.y,
+                inst.position.z * terrainSize.z);
+
+            GameObject trunkObj = new GameObject("TreeTrunkCollider");
+            trunkObj.transform.SetParent(holder.transform, false);
+            trunkObj.transform.localPosition = localPos;
+            if (envLayer >= 0)
+            {
+                trunkObj.layer = envLayer;
+            }
+
+            CapsuleCollider cap = trunkObj.AddComponent<CapsuleCollider>();
+            cap.direction = 1;
+            cap.radius = Mathf.Clamp(protoRadius[idx] * Mathf.Max(0.5f, inst.widthScale), 0.22f, 0.70f);
+            cap.height = Mathf.Clamp(protoHeight[idx] * Mathf.Max(0.5f, inst.heightScale), 2.2f, 7.0f);
+            cap.center = new Vector3(0f, cap.height * 0.5f, 0f);
+        }
+    }
+
     private static void RegisterWaterSurface(Renderer renderer)
     {
         if (renderer.bounds.size.y > Mathf.Max(renderer.bounds.size.x, renderer.bounds.size.z) * 0.5f && renderer.bounds.size.y > 2f)
@@ -513,6 +697,14 @@ public class FloodedGroundsBackground : MonoBehaviour
         if (player != null)
         {
             PlayerControls.Teleport(player, groundedOrigin, player.transform.rotation);
+
+            // Never start inside solid geometry: move to the nearest clear spot so the player is free to move.
+            CharacterController startCc = player.GetComponent<CharacterController>();
+            if (startCc != null && ObstacleGuard.TryFindClearPosition(startCc, groundedOrigin, out Vector3 clearStart))
+            {
+                groundedOrigin = clearStart;
+                PlayerControls.Teleport(player, groundedOrigin, player.transform.rotation);
+            }
             UnityEngine.Debug.Log($"FloodedGroundsBackground: player placed at start point {groundedOrigin}.");
 
             Health playerHealth = player.GetComponent<Health>();
@@ -851,7 +1043,8 @@ public class FloodedGroundsBackground : MonoBehaviour
 
         if (HasWater && groundPos.y < WaterLevelY + 0.45f) return false;
 
-        if (Physics.CheckSphere(groundPos + Vector3.up * 1.05f, 0.38f, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore))
+        // Check the full zombie body, not one chest-height sphere: a zombie must never spawn inside a solid.
+        if (ObstacleGuard.BodyBlockedAt(groundPos, 0.35f, 1.8f))
         {
             return false;
         }

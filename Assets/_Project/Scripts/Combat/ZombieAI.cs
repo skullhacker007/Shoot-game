@@ -15,6 +15,8 @@ public class ZombieAI : MonoBehaviour
     private const float IkCullDistanceSq = 42f * 42f;
     private const float WaterCheckInterval = 0.16f;
     private const float ObstacleProbeDist = 1.6f;
+    private const float MaxFrameDeltaTime = 0.05f;
+    private const int MaxMoveSubSteps = 4;
 
     [SerializeField] private float moveSpeed = 2.2f;
     [SerializeField] private float patrolSpeed = 1.1f;
@@ -276,11 +278,12 @@ public class ZombieAI : MonoBehaviour
 
     private void Update()
     {
-        float dt = Time.deltaTime;
-        if (dt <= 0f)
+        float rawDt = Time.deltaTime;
+        if (rawDt <= 0f)
         {
             return;
         }
+        float dt = Mathf.Min(rawDt, MaxFrameDeltaTime);
 
         cachedPosition = transform.position;
 
@@ -381,7 +384,7 @@ public class ZombieAI : MonoBehaviour
         IsChasing = chasingNow || attackTimer > 0f;
 
         Vector3 motion = moveDir * currentSpeed + staggerVelocity + Vector3.up * verticalVelocity;
-        controller.Move(motion * dt);
+        MoveControllerSubStepped(motion * dt);
         cachedPosition = transform.position;
 
         animator.SetBool(IsGroundedHash, grounded);
@@ -422,18 +425,126 @@ public class ZombieAI : MonoBehaviour
         }
     }
 
+    private void MoveControllerSubStepped(Vector3 displacement)
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        // Safety net: a move must never end inside solid geometry. Undo the move if it caused an overlap.
+        Vector3 startPos = transform.position;
+        bool startedClear = !ObstacleGuard.OverlapsSolid(controller, startPos);
+        MoveControllerCore(displacement);
+        if (startedClear && ObstacleGuard.OverlapsSolid(controller, transform.position))
+        {
+            ObstacleGuard.RestorePosition(controller, transform, startPos);
+        }
+    }
+
+    private void MoveControllerCore(Vector3 displacement)
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        Vector3 safePlanar = ClampHorizontalMovementWithSlide(new Vector3(displacement.x, 0f, displacement.z));
+        Vector3 finalDisplacement = new Vector3(safePlanar.x, displacement.y, safePlanar.z);
+
+        float maxStep = Mathf.Max(0.14f, controller.radius * 0.5f);
+        float planarMag = Mathf.Sqrt(finalDisplacement.x * finalDisplacement.x + finalDisplacement.z * finalDisplacement.z);
+        int steps = planarMag > maxStep
+            ? Mathf.Min(MaxMoveSubSteps, Mathf.CeilToInt(planarMag / maxStep))
+            : 1;
+
+        if (steps == 1)
+        {
+            controller.Move(finalDisplacement);
+            return;
+        }
+
+        Vector3 stepDelta = finalDisplacement / steps;
+        for (int i = 0; i < steps; i++)
+        {
+            controller.Move(stepDelta);
+        }
+    }
+
+    private Vector3 ClampHorizontalMovementWithSlide(Vector3 planarDelta)
+    {
+        float dist = planarDelta.magnitude;
+        if (dist <= 0.0005f)
+        {
+            return Vector3.zero;
+        }
+
+        float skinMargin = Mathf.Max(0.03f, controller.skinWidth);
+        float castRadius = Mathf.Max(0.18f, controller.radius + 0.01f);
+        float stepLift = Mathf.Max(controller.stepOffset, 0.25f);
+        float bottomY = transform.position.y + stepLift + castRadius;
+        float topY = Mathf.Max(bottomY, transform.position.y + controller.height - castRadius);
+        Vector3 originOffset = new Vector3(transform.position.x, 0f, transform.position.z);
+
+        Vector3 accumulated = Vector3.zero;
+        Vector3 remaining = planarDelta;
+
+        for (int iter = 0; iter < 2; iter++)
+        {
+            float remDist = remaining.magnitude;
+            if (remDist <= 0.0005f)
+            {
+                break;
+            }
+
+            Vector3 dir = remaining / remDist;
+            Vector3 p1 = new Vector3(originOffset.x + accumulated.x, bottomY, originOffset.z + accumulated.z);
+            Vector3 p2 = new Vector3(originOffset.x + accumulated.x, topY, originOffset.z + accumulated.z);
+
+            if (Physics.CapsuleCast(
+                p1, p2, castRadius, dir, out RaycastHit hit, remDist + skinMargin,
+                GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore) &&
+                hit.collider != null &&
+                hit.collider != controller &&
+                hit.normal.y < 0.55f)
+            {
+                float safeAdvance = Mathf.Max(0f, hit.distance - skinMargin);
+                accumulated += dir * safeAdvance;
+
+                Vector3 flatNormal = new Vector3(hit.normal.x, 0f, hit.normal.z);
+                if (flatNormal.sqrMagnitude < 0.0001f)
+                {
+                    break;
+                }
+                flatNormal.Normalize();
+
+                Vector3 leftover = dir * (remDist - safeAdvance);
+                float intoWall = Vector3.Dot(leftover, flatNormal);
+                remaining = intoWall < 0f ? leftover - flatNormal * intoWall : leftover;
+            }
+            else
+            {
+                accumulated += remaining;
+                break;
+            }
+        }
+
+        return accumulated;
+    }
+
     private Vector3 ApplyObstacleAvoidance(Vector3 steerDir)
     {
         if (Time.time >= nextObstacleCheckTime)
         {
-            nextObstacleCheckTime = Time.time + 0.18f;
-            Vector3 origin = cachedPosition + Vector3.up * 0.85f;
-            if (Physics.Raycast(origin, steerDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+            nextObstacleCheckTime = Time.time + 0.14f;
+            float probeRadius = controller != null ? Mathf.Clamp(controller.radius * 0.85f, 0.22f, 0.36f) : 0.30f;
+            Vector3 origin = cachedPosition + Vector3.up * 0.72f;
+            if (Physics.SphereCast(origin, probeRadius, steerDir, out RaycastHit forwardHit, ObstacleProbeDist, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore))
             {
                 Vector3 leftDir = Quaternion.Euler(0f, -55f, 0f) * steerDir;
                 Vector3 rightDir = Quaternion.Euler(0f, 55f, 0f) * steerDir;
-                bool leftBlocked = Physics.Raycast(origin, leftDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
-                bool rightBlocked = Physics.Raycast(origin, rightDir, ObstacleProbeDist, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+                bool leftBlocked = Physics.SphereCast(origin, probeRadius, leftDir, out RaycastHit leftHit, ObstacleProbeDist, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
+                bool rightBlocked = Physics.SphereCast(origin, probeRadius, rightDir, out RaycastHit rightHit, ObstacleProbeDist, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
 
                 if (!leftBlocked && rightBlocked)
                 {
@@ -443,9 +554,27 @@ public class ZombieAI : MonoBehaviour
                 {
                     obstacleAvoidAngle = 60f;
                 }
+                else if (leftBlocked && rightBlocked)
+                {
+                    obstacleAvoidAngle = leftHit.distance >= rightHit.distance ? -80f : 80f;
+                }
                 else
                 {
-                    obstacleAvoidAngle = (flankAngleOffset >= 0f ? 68f : -68f);
+                    Vector3 slide = Vector3.ProjectOnPlane(steerDir, forwardHit.normal);
+                    slide.y = 0f;
+                    if (slide.sqrMagnitude > 0.001f)
+                    {
+                        float signed = Vector3.SignedAngle(steerDir, slide.normalized, Vector3.up);
+                        obstacleAvoidAngle = Mathf.Clamp(signed, -80f, 80f);
+                        if (Mathf.Abs(obstacleAvoidAngle) < 25f)
+                        {
+                            obstacleAvoidAngle = flankAngleOffset >= 0f ? 60f : -60f;
+                        }
+                    }
+                    else
+                    {
+                        obstacleAvoidAngle = flankAngleOffset >= 0f ? 68f : -68f;
+                    }
                 }
             }
             else

@@ -47,6 +47,9 @@ public class HumanController : MonoBehaviour
 
     private const string SwimAudioResourcePath = "Audio/swiming";
     private const float SwimAudioVolume = 0.55f;
+    private const float MaxFrameDeltaTime = 0.05f;
+    private const int MaxMoveSubSteps = 6;
+    private static readonly Collider[] OverlapBuffer = new Collider[16];
 
     private Animator animator;
     private CharacterController controller;
@@ -92,6 +95,7 @@ public class HumanController : MonoBehaviour
     private float activeWaterSurfaceY;
     private Vector3 currentPlanarVelocity;
     private bool isDead;
+    private float embeddedTime;
 
     public StanceMode CurrentStance => currentStance;
     public bool IsDead => isDead;
@@ -159,11 +163,12 @@ public class HumanController : MonoBehaviour
 
     private void Update()
     {
-        float dt = Time.deltaTime;
-        if (dt <= 0f)
+        float rawDt = Time.deltaTime;
+        if (rawDt <= 0f)
         {
             return;
         }
+        float dt = Mathf.Min(rawDt, MaxFrameDeltaTime);
 
         if (isDead)
         {
@@ -260,14 +265,29 @@ public class HumanController : MonoBehaviour
             if (grounded && !jumpedThisFrame && verticalVelocity <= 0f)
             {
                 // Keep feet planted cleanly when running/sprinting down hills so slope bumps don't trigger Fall01.
-                verticalVelocity = -Mathf.Max(4.5f, worldVelocity.magnitude * 1.2f);
+                // Idle: use a light stick-to-ground force so slopes don't turn a hard downward push into sideways sliding.
+                verticalVelocity = moving ? -Mathf.Max(4.5f, worldVelocity.magnitude * 1.2f) : -2f;
             }
             else
             {
                 verticalVelocity += gravity * dt;
             }
 
-            controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
+            Vector3 preMovePos = transform.position;
+            MoveControllerSubStepped((worldVelocity + Vector3.up * verticalVelocity) * dt);
+
+            // No input while grounded: the character must stay put. Cancel any slope slide / drift toward water.
+            if (!moving && grounded && !jumpedThisFrame && verticalVelocity <= 0f)
+            {
+                Vector3 afterPos = transform.position;
+                if (Mathf.Abs(afterPos.x - preMovePos.x) > 0.0001f || Mathf.Abs(afterPos.z - preMovePos.z) > 0.0001f)
+                {
+                    ObstacleGuard.RestorePosition(controller, transform, new Vector3(preMovePos.x, afterPos.y, preMovePos.z));
+                }
+            }
+
+            ResolveObstacleOverlap();
+            RecoverIfEmbedded(dt);
 
             if (!jumpedThisFrame)
             {
@@ -456,7 +476,8 @@ public class HumanController : MonoBehaviour
         float buoyancyVel = (targetY - transform.position.y) * 5.5f;
         verticalVelocity = Mathf.Clamp(buoyancyVel, -3.2f, 4.8f);
 
-        controller.Move((worldVelocity + Vector3.up * verticalVelocity) * dt);
+        MoveControllerSubStepped((worldVelocity + Vector3.up * verticalVelocity) * dt);
+        ResolveObstacleOverlap();
 
         swimPhase += dt * (targetSpeed > 0.2f ? (2.4f + targetSpeed * 1.15f) : 1.7f);
     }
@@ -514,6 +535,7 @@ public class HumanController : MonoBehaviour
             controller.enabled = false;
             transform.position = pos;
             controller.enabled = wasEnabled;
+            Physics.SyncTransforms();
         }
     }
 
@@ -531,6 +553,10 @@ public class HumanController : MonoBehaviour
         float targetStep = currentStance == StanceMode.Standing ? 0.3f : 0.18f;
         float h = Mathf.MoveTowards(controller.height, targetHeight, 4.5f * dt);
         float r = Mathf.MoveTowards(controller.radius, targetRadius, 1.5f * dt);
+        if (r > controller.radius + 0.001f && !CanExpandRadius(r, h))
+        {
+            r = controller.radius;
+        }
         if (Mathf.Abs(controller.height - h) > 0.001f ||
             Mathf.Abs(controller.radius - r) > 0.001f ||
             Mathf.Abs(controller.stepOffset - targetStep) > 0.001f)
@@ -621,9 +647,237 @@ public class HumanController : MonoBehaviour
         }
     }
 
+    private void MoveControllerSubStepped(Vector3 displacement)
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        // Safety net: a move must never end inside solid geometry. Undo the move if it caused an overlap.
+        Vector3 startPos = transform.position;
+        bool startedClear = !ObstacleGuard.OverlapsSolid(controller, startPos);
+        MoveControllerCore(displacement);
+        if (startedClear && ObstacleGuard.OverlapsSolid(controller, transform.position))
+        {
+            ObstacleGuard.RestorePosition(controller, transform, startPos);
+        }
+    }
+
+    private void MoveControllerCore(Vector3 displacement)
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        Vector3 safePlanar = ClampHorizontalMovementWithSlide(new Vector3(displacement.x, 0f, displacement.z));
+        Vector3 finalDisplacement = new Vector3(safePlanar.x, displacement.y, safePlanar.z);
+
+        float maxStep = Mathf.Max(0.12f, controller.radius * 0.45f);
+        float planarMag = Mathf.Sqrt(finalDisplacement.x * finalDisplacement.x + finalDisplacement.z * finalDisplacement.z);
+        int steps = planarMag > maxStep
+            ? Mathf.Min(MaxMoveSubSteps, Mathf.CeilToInt(planarMag / maxStep))
+            : 1;
+
+        if (steps == 1)
+        {
+            controller.Move(finalDisplacement);
+            return;
+        }
+
+        Vector3 stepDelta = finalDisplacement / steps;
+        for (int i = 0; i < steps; i++)
+        {
+            controller.Move(stepDelta);
+        }
+    }
+
+    private Vector3 ClampHorizontalMovementWithSlide(Vector3 planarDelta)
+    {
+        float dist = planarDelta.magnitude;
+        if (dist <= 0.0005f)
+        {
+            return Vector3.zero;
+        }
+
+        float skinMargin = Mathf.Max(0.03f, controller.skinWidth);
+        float castRadius = Mathf.Max(0.16f, controller.radius + 0.01f);
+        float stepLift = Mathf.Max(controller.stepOffset, 0.25f);
+        float bottomY = transform.position.y + stepLift + castRadius;
+        float topY = Mathf.Max(bottomY, transform.position.y + controller.height - castRadius);
+        Vector3 originOffset = new Vector3(transform.position.x, 0f, transform.position.z);
+
+        Vector3 accumulated = Vector3.zero;
+        Vector3 remaining = planarDelta;
+
+        for (int iter = 0; iter < 3; iter++)
+        {
+            float remDist = remaining.magnitude;
+            if (remDist <= 0.0005f)
+            {
+                break;
+            }
+
+            Vector3 dir = remaining / remDist;
+            Vector3 p1 = new Vector3(originOffset.x + accumulated.x, bottomY, originOffset.z + accumulated.z);
+            Vector3 p2 = new Vector3(originOffset.x + accumulated.x, topY, originOffset.z + accumulated.z);
+
+            if (Physics.CapsuleCast(
+                p1, p2, castRadius, dir, out RaycastHit hit, remDist + skinMargin,
+                GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore) &&
+                hit.collider != null &&
+                hit.collider != controller &&
+                hit.normal.y < 0.55f)
+            {
+                float safeAdvance = Mathf.Max(0f, hit.distance - skinMargin);
+                accumulated += dir * safeAdvance;
+
+                Vector3 flatNormal = new Vector3(hit.normal.x, 0f, hit.normal.z);
+                if (flatNormal.sqrMagnitude < 0.0001f)
+                {
+                    break;
+                }
+                flatNormal.Normalize();
+
+                Vector3 leftover = dir * (remDist - safeAdvance);
+                float intoWall = Vector3.Dot(leftover, flatNormal);
+                if (intoWall < 0f)
+                {
+                    remaining = leftover - flatNormal * intoWall;
+                }
+                else
+                {
+                    remaining = leftover;
+                }
+            }
+            else
+            {
+                accumulated += remaining;
+                break;
+            }
+        }
+
+        return accumulated;
+    }
+
+    /// <summary>If the player stays embedded in solid geometry (e.g. a bad start point), moves it to the nearest clear spot.</summary>
+    private void RecoverIfEmbedded(float dt)
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        if (!ObstacleGuard.OverlapsSolid(controller, transform.position))
+        {
+            embeddedTime = 0f;
+            return;
+        }
+
+        embeddedTime += dt;
+        if (embeddedTime > 0.3f)
+        {
+            embeddedTime = 0f;
+            if (ObstacleGuard.TryFindClearPosition(controller, transform.position, out Vector3 clearPos))
+            {
+                ObstacleGuard.RestorePosition(controller, transform, clearPos);
+                verticalVelocity = 0f;
+            }
+        }
+    }
+
+    private void ResolveObstacleOverlap()
+    {
+        if (controller == null || !controller.enabled)
+        {
+            return;
+        }
+
+        float radius = controller.radius;
+        float halfHeight = Mathf.Max(radius, controller.height * 0.5f);
+        Vector3 worldCenter = transform.position + controller.center;
+        float capOffset = Mathf.Max(0f, halfHeight - radius);
+        Vector3 p1 = worldCenter + Vector3.up * capOffset;
+        Vector3 p2 = worldCenter - Vector3.up * capOffset;
+
+        int hitCount = Physics.OverlapCapsuleNonAlloc(
+            p1, p2, radius + 0.01f, OverlapBuffer, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
+        if (hitCount == 0)
+        {
+            return;
+        }
+
+        Vector3 totalPush = Vector3.zero;
+        for (int i = 0; i < hitCount; i++)
+        {
+            Collider other = OverlapBuffer[i];
+            if (other == null || other == controller || other.isTrigger)
+            {
+                continue;
+            }
+
+            if (Physics.ComputePenetration(
+                controller, transform.position, transform.rotation,
+                other, other.transform.position, other.transform.rotation,
+                out Vector3 direction, out float distance))
+            {
+                // Ignore contact-level penetration (CharacterController skin) so resting beside a collider never pushes sideways.
+                if (distance <= 0.04f || direction.y > 0.7f)
+                {
+                    continue;
+                }
+
+                Vector3 planarDir = new Vector3(direction.x, 0f, direction.z);
+                float planarLen = planarDir.magnitude;
+                if (planarLen > 0.001f)
+                {
+                    totalPush += (planarDir / planarLen) * distance;
+                }
+            }
+        }
+
+        if (totalPush.sqrMagnitude > 0.00001f)
+        {
+            // Gentle per-call correction: depenetrates smoothly instead of dragging the player a large step every frame.
+            float maxPush = Mathf.Min(radius * 1.5f, 0.1f);
+            if (totalPush.sqrMagnitude > maxPush * maxPush)
+            {
+                totalPush = totalPush.normalized * maxPush;
+            }
+
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+            transform.position += totalPush;
+            controller.enabled = wasEnabled;
+            Physics.SyncTransforms();
+        }
+    }
+
+    private bool CanExpandRadius(float targetRadius, float height)
+    {
+        float checkRadius = targetRadius + 0.02f;
+        float halfHeight = Mathf.Max(checkRadius, height * 0.5f);
+        float capOffset = Mathf.Max(0f, halfHeight - checkRadius);
+        Vector3 center = transform.position + new Vector3(0f, height * 0.5f, 0f);
+        Vector3 p1 = center + Vector3.up * capOffset;
+        Vector3 p2 = center - Vector3.up * capOffset;
+        int hitCount = Physics.OverlapCapsuleNonAlloc(
+            p1, p2, checkRadius, OverlapBuffer, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < hitCount; i++)
+        {
+            Collider other = OverlapBuffer[i];
+            if (other != null && other != controller && !other.isTrigger)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private bool CanStandUp()
     {
-        const float radius = 0.25f;
+        float radius = Mathf.Max(controller.radius, 0.30f) + 0.02f;
         float topY = transform.position.y + Mathf.Max(controller.height, radius * 2f);
         float targetTopY = transform.position.y + 1.8f;
         float castDistance = Mathf.Max(0f, (targetTopY - radius) - (topY - radius));
@@ -633,7 +887,7 @@ public class HumanController : MonoBehaviour
         }
 
         Vector3 origin = new Vector3(transform.position.x, topY - radius, transform.position.z);
-        return !Physics.SphereCast(origin, radius, Vector3.up, out _, castDistance, GameLayers.EnvironmentMask, QueryTriggerInteraction.Ignore);
+        return !Physics.SphereCast(origin, radius, Vector3.up, out _, castDistance, GameLayers.SolidWorldMask, QueryTriggerInteraction.Ignore);
     }
 
     private void OnAnimatorIK(int layerIndex)

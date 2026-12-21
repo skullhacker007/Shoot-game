@@ -40,6 +40,7 @@ public static class PlayerControls
         }
 
         player.transform.SetPositionAndRotation(position, rotation);
+        Physics.SyncTransforms();
 
         if (controller != null)
         {
