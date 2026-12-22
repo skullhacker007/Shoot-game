@@ -487,9 +487,10 @@ public class HumanController : MonoBehaviour
         Vector3 pos = transform.position;
         bool corrected = false;
 
-        if (FloodedGroundsBackground.TryGetTerrainBounds(out Vector3 tOrigin, out Vector3 tSize))
+        if (FloodedGroundsBackground.TryGetPlayableBounds(out Vector3 tOrigin, out Vector3 tSize))
         {
-            const float edgeMargin = 2.0f;
+            // Thin safety margin only: lets the player use the whole map up to the terrain edge without falling off.
+            const float edgeMargin = 0.3f;
             float minX = tOrigin.x + edgeMargin;
             float maxX = tOrigin.x + tSize.x - edgeMargin;
             float minZ = tOrigin.z + edgeMargin;

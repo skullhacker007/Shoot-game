@@ -79,17 +79,74 @@ public class FloodedGroundsBackground : MonoBehaviour
 
     public static bool TryGetTerrainBounds(out Vector3 origin, out Vector3 size)
     {
-        Terrain terrain = Terrain.activeTerrain;
-        if (terrain != null && terrain.terrainData != null)
+        // Union of every active terrain, so land beyond the first terrain is not treated as out of bounds.
+        Terrain[] terrains = Terrain.activeTerrains;
+        if (terrains != null && terrains.Length > 0)
         {
-            origin = terrain.transform.position;
-            size = terrain.terrainData.size;
-            return true;
+            bool any = false;
+            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            for (int i = 0; i < terrains.Length; i++)
+            {
+                Terrain t = terrains[i];
+                if (t == null || t.terrainData == null)
+                {
+                    continue;
+                }
+
+                Vector3 o = t.transform.position;
+                Vector3 s = t.terrainData.size;
+                min = Vector3.Min(min, o);
+                max = Vector3.Max(max, o + s);
+                any = true;
+            }
+
+            if (any)
+            {
+                origin = min;
+                size = max - min;
+                return true;
+            }
         }
 
         origin = Vector3.zero;
         size = new Vector3(1024f, 0f, 1024f);
         return false;
+    }
+
+    /// <summary>Playable area = every terrain plus every water surface, so open water past the terrain edge is usable.</summary>
+    public static bool TryGetPlayableBounds(out Vector3 origin, out Vector3 size)
+    {
+        bool hasTerrain = TryGetTerrainBounds(out Vector3 tOrigin, out Vector3 tSize);
+        Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+        bool any = false;
+
+        if (hasTerrain)
+        {
+            min = tOrigin;
+            max = tOrigin + tSize;
+            any = true;
+        }
+
+        for (int i = 0; i < WaterSurfaces.Count; i++)
+        {
+            Bounds b = WaterSurfaces[i].Bounds;
+            min = Vector3.Min(min, b.min);
+            max = Vector3.Max(max, b.max);
+            any = true;
+        }
+
+        if (!any)
+        {
+            origin = Vector3.zero;
+            size = new Vector3(1024f, 0f, 1024f);
+            return false;
+        }
+
+        origin = min;
+        size = max - min;
+        return true;
     }
 
     private IEnumerator Start()
@@ -166,6 +223,32 @@ public class FloodedGroundsBackground : MonoBehaviour
         for (int i = 0; i < roots.Length; i++)
         {
             GameObject root = roots[i];
+
+            // Remove the demo scene's invisible barrier colliders so the whole map is walkable.
+            foreach (Collider blockerCol in root.GetComponentsInChildren<Collider>(true))
+            {
+                if (blockerCol != null && blockerCol.gameObject.name.IndexOf("BLOCKERCUBE", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    Destroy(blockerCol);
+                }
+            }
+
+            // Remove all flying saucer props (bodies, animated props and variants) from the game.
+            bool rootIsSaucer = root.name.IndexOf("FlyingSaucer", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            if (rootIsSaucer)
+            {
+                Destroy(root);
+                continue;
+            }
+
+            foreach (Transform saucerCandidate in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (saucerCandidate != null && saucerCandidate != root.transform &&
+                    saucerCandidate.gameObject.name.IndexOf("FlyingSaucer", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    Destroy(saucerCandidate.gameObject);
+                }
+            }
 
             foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true))
             {
@@ -478,8 +561,8 @@ public class FloodedGroundsBackground : MonoBehaviour
         if (objName.IndexOf("TreeCreator_", System.StringComparison.OrdinalIgnoreCase) >= 0 &&
             objName.IndexOf("Bush", System.StringComparison.OrdinalIgnoreCase) < 0)
         {
-            if (renderer.gameObject.GetComponent<Collider>() != null ||
-                renderer.GetComponentInParent<Collider>() != null)
+            // Only an existing collider on the tree object itself counts; an unrelated parent collider must not block the trunk.
+            if (renderer.gameObject.GetComponent<Collider>() != null)
             {
                 return;
             }
@@ -493,8 +576,8 @@ public class FloodedGroundsBackground : MonoBehaviour
                 return;
             }
 
-            float worldRadius = Mathf.Clamp(Mathf.Min(bounds.size.x, bounds.size.z) * 0.06f, 0.22f, 0.55f);
-            float worldHeight = Mathf.Clamp(bounds.size.y * 0.65f, 2.2f, 5.0f);
+            float worldRadius = Mathf.Clamp(Mathf.Min(bounds.size.x, bounds.size.z) * 0.10f, 0.45f, 1.10f);
+            float worldHeight = Mathf.Clamp(bounds.size.y * 0.65f, 3.0f, 7.0f);
 
             CapsuleCollider trunk = renderer.gameObject.AddComponent<CapsuleCollider>();
             trunk.direction = 1;
@@ -580,15 +663,17 @@ public class FloodedGroundsBackground : MonoBehaviour
                 continue;
             }
 
+            // Unity's terrain only honours a CapsuleCollider on the prefab root; any other collider is ignored,
+            // so those trees still need the runtime trunk collider.
             if (prefab.name.IndexOf("Bush", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                prefab.GetComponentInChildren<Collider>(true) != null)
+                prefab.GetComponent<CapsuleCollider>() != null)
             {
                 continue;
             }
 
             needsCollider[i] = true;
-            protoRadius[i] = 0.34f;
-            protoHeight[i] = 4.0f;
+            protoRadius[i] = 0.70f;
+            protoHeight[i] = 6.0f;
             anyNeeded = true;
         }
 
@@ -631,8 +716,8 @@ public class FloodedGroundsBackground : MonoBehaviour
 
             CapsuleCollider cap = trunkObj.AddComponent<CapsuleCollider>();
             cap.direction = 1;
-            cap.radius = Mathf.Clamp(protoRadius[idx] * Mathf.Max(0.5f, inst.widthScale), 0.22f, 0.70f);
-            cap.height = Mathf.Clamp(protoHeight[idx] * Mathf.Max(0.5f, inst.heightScale), 2.2f, 7.0f);
+            cap.radius = Mathf.Clamp(protoRadius[idx] * Mathf.Max(0.5f, inst.widthScale), 0.45f, 1.30f);
+            cap.height = Mathf.Clamp(protoHeight[idx] * Mathf.Max(0.5f, inst.heightScale), 3.0f, 9.0f);
             cap.center = new Vector3(0f, cap.height * 0.5f, 0f);
         }
     }
@@ -1203,15 +1288,41 @@ public class FloodedGroundsBackground : MonoBehaviour
         return TryFindDryGroundPoint(rawOrigin, 2f, 45f, out Vector3 dryPos) ? dryPos : direct;
     }
 
+    private static Terrain TerrainAt(Vector3 p)
+    {
+        Terrain[] terrains = Terrain.activeTerrains;
+        if (terrains != null)
+        {
+            for (int i = 0; i < terrains.Length; i++)
+            {
+                Terrain t = terrains[i];
+                if (t == null || t.terrainData == null)
+                {
+                    continue;
+                }
+
+                Vector3 o = t.transform.position;
+                Vector3 s = t.terrainData.size;
+                if (p.x >= o.x && p.x <= o.x + s.x && p.z >= o.z && p.z <= o.z + s.z)
+                {
+                    return t;
+                }
+            }
+        }
+
+        // Outside every terrain there is no ground: report none (height 0, i.e. open water) instead of the nearest edge.
+        return (terrains == null || terrains.Length == 0) ? Terrain.activeTerrain : null;
+    }
+
     private static float SampleTerrainHeightOnly(Vector3 position)
     {
-        Terrain terrain = Terrain.activeTerrain;
+        Terrain terrain = TerrainAt(position);
         return terrain != null ? terrain.SampleHeight(position) + terrain.transform.position.y : 0f;
     }
 
     public static Vector3 SampleGroundPosition(Vector3 position)
     {
-        Terrain terrain = Terrain.activeTerrain;
+        Terrain terrain = TerrainAt(position);
         if (terrain != null)
         {
             return new Vector3(position.x, terrain.SampleHeight(position) + terrain.transform.position.y, position.z);
