@@ -86,6 +86,8 @@ public class PlayerWeapons : MonoBehaviour
     public event System.Action WeaponsChanged;
     public event System.Action AmmoChanged;
     public event System.Action<bool, bool> MeleeEnemyHit;
+    public event System.Action<Vector3, Vector3, string, float, int, float> ShotFired;
+    public event System.Action<bool> MeleeSwung;
 
     public IReadOnlyList<string> CollectedItems => collectedItems;
 
@@ -336,6 +338,7 @@ public class PlayerWeapons : MonoBehaviour
 
         bool isUnarmed = equipped == null || (!holdingMelee && !holdingFirearm);
         GameAudio.PlaySwordSwing(heavy, isUnarmed, transform.position + Vector3.up * 1.2f);
+        MeleeSwung?.Invoke(heavy);
     }
 
     private void UpdateSwing(float dt)
@@ -509,6 +512,7 @@ public class PlayerWeapons : MonoBehaviour
             Vector3 shotDirection = ApplySpread(aimForward, spread);
             Bullet.Spawn(muzzlePos, shotDirection, transform, currentFirearm.Damage);
         }
+        ShotFired?.Invoke(muzzlePos, aimForward, equippedName, currentFirearm.Damage, currentFirearm.Pellets, spread);
 
         if (crosshairUI == null) crosshairUI = ShootingCrosshairUI.ActiveInstance;
         if (crosshairUI != null) crosshairUI.TriggerPulse();

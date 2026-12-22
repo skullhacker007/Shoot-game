@@ -82,6 +82,22 @@ public class StartupMenuController : MonoBehaviour
     private RectTransform singlePlayerIconRect;
     private TextMeshProUGUI singlePlayerFooterText;
 
+    private UnityEngine.UI.Image multiplayerBg;
+    private UnityEngine.UI.Image multiplayerBorder;
+    private UnityEngine.UI.Image multiplayerSelectedBadgeBg;
+    private UnityEngine.UI.Image multiplayerSelectedBadgeIcon;
+    private TextMeshProUGUI multiplayerFooterText;
+
+    private GameObject multiplayerOverlay;
+    private TMP_InputField joinCodeInput;
+    private TextMeshProUGUI mpStatusText;
+    private UnityEngine.UI.Image mpStatusDot;
+    private TextMeshProUGUI createdRoomCodeText;
+    private TextMeshProUGUI copyCodeButtonLabel;
+    private GameObject createdRoomPanel;
+    private UnityEngine.UI.Image globalPulseRing;
+    private bool mpBusy;
+
     // Animated 3D hero title & creative atmospheric elements (Pages 1 & 2)
     private RectTransform title3DRigRect;
     private RawImage titleLogoFaceImage;
@@ -149,10 +165,14 @@ public class StartupMenuController : MonoBehaviour
     public event Action<ZombieGameMode> OnModeSelected;
 
     /// <summary>Initializes the 3-page startup menu and optionally skips directly to the loading screen.</summary>
-    public void Initialize(bool startOnLoadingPage, Action onLaunchRequested)
+    public void Initialize(bool startOnLoadingPage, Action onLaunchRequested, AudioSource existingMenuMusicSource = null)
     {
         launchRequestedCallback = onLaunchRequested;
         selectedMode = ZombieGameMode.SinglePlayer;
+        if (existingMenuMusicSource != null)
+        {
+            menuMusicSource = existingMenuMusicSource;
+        }
 
         theme = new StartupMenuTheme();
         LoadMenuArtwork();
@@ -356,6 +376,16 @@ public class StartupMenuController : MonoBehaviour
         UpdatePosterCreativeAnimations(t, dt);
         UpdateModeSelectCreativeAnimations(t, dt);
 
+        if (globalPulseRing != null && multiplayerOverlay != null && multiplayerOverlay.activeInHierarchy)
+        {
+            float pulse = (Mathf.Sin(t * 3.2f) + 1f) * 0.5f;
+            float s = Mathf.Lerp(1.0f, 1.38f, pulse);
+            globalPulseRing.rectTransform.localScale = new Vector3(s, s, 1f);
+            Color pc = globalPulseRing.color;
+            pc.a = Mathf.Lerp(0.55f, 0.0f, pulse);
+            globalPulseRing.color = pc;
+        }
+
         // Recompute responsive clamp for Page 2 only when viewport size changes.
         if (modeSelectPanelRect != null && canvasRect != null)
         {
@@ -424,6 +454,15 @@ public class StartupMenuController : MonoBehaviour
         }
         else if (currentPage == StartupPage.ModeSelect)
         {
+            if (multiplayerOverlay != null && multiplayerOverlay.activeSelf)
+            {
+                if (keyboard.escapeKey.wasPressedThisFrame && !mpBusy)
+                {
+                    CloseMultiplayerOverlay();
+                }
+                return;
+            }
+
             if (keyboard.escapeKey.wasPressedThisFrame)
             {
                 HandleBackClicked();
@@ -496,6 +535,15 @@ public class StartupMenuController : MonoBehaviour
         if (!GameSessionConfig.IsModeSelectable(selectedMode))
         {
             selectedMode = ZombieGameMode.SinglePlayer;
+        }
+
+        if (selectedMode == ZombieGameMode.Multiplayer)
+        {
+            SetNameWarning(false, string.Empty);
+            GameSessionConfig.Configure(rawName, ZombieGameMode.Multiplayer);
+            PlayUiClick(confirm: true);
+            OpenMultiplayerOverlay();
+            return;
         }
 
         launchTriggered = true;
@@ -1297,6 +1345,8 @@ public class StartupMenuController : MonoBehaviour
             new Vector2(300f, 62f),
             iconOnLeft: true,
             HandleContinueClicked);
+
+        BuildMultiplayerOverlay(modeSelectPanelRect);
     }
 
     private void BuildPlayerNameSection(RectTransform parent, float yTop)
@@ -1606,22 +1656,22 @@ public class StartupMenuController : MonoBehaviour
         rect.anchoredPosition = topLeftPos;
         rect.sizeDelta = size;
 
-        UnityEngine.UI.Image cardBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, new Color(0.052f, 0.062f, 0.076f, 0.84f), true);
-        StretchFull(cardBg.rectTransform);
+        multiplayerBg = CreateSlicedImage(rect, "CardBg", theme.RoundedPanelSprite, StartupMenuTheme.SurfaceCard, true);
+        StretchFull(multiplayerBg.rectTransform);
 
-        UnityEngine.UI.Image cardBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.12f), false);
-        StretchFull(cardBorder.rectTransform);
+        multiplayerBorder = CreateSlicedImage(rect, "CardBorder", theme.RoundedBorderSprite, StartupMenuTheme.BorderSubtle, false);
+        StretchFull(multiplayerBorder.rectTransform);
 
-        // Status label (top-right): Lock Icon + COMING SOON
+        // Status label (top-right): AVAILABLE
         CreateStatusPill(
             rect,
-            "ComingSoonPill",
-            "COMING SOON",
-            theme.LockIcon,
-            new Color(0.88f, 0.62f, 0.22f, 0.88f),
-            showDot: false);
+            "AvailablePill",
+            "AVAILABLE",
+            null,
+            StartupMenuTheme.AvailableGreen,
+            showDot: true);
 
-        // Dimmed squad silhouette on left (clean, no box plate)
+        // Squad silhouette on left
         GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
         iconObj.transform.SetParent(rect, false);
         RectTransform iconRect = iconObj.GetComponent<RectTransform>();
@@ -1632,11 +1682,11 @@ public class StartupMenuController : MonoBehaviour
         iconRect.sizeDelta = new Vector2(104f, 104f);
         UnityEngine.UI.Image iconImg = iconObj.GetComponent<UnityEngine.UI.Image>();
         iconImg.sprite = theme.MultiplayerIcon;
-        iconImg.color = new Color(0.46f, 0.50f, 0.56f, 0.72f);
+        iconImg.color = new Color(0.84f, 0.88f, 0.92f, 0.92f);
         iconImg.preserveAspect = true;
         iconImg.raycastTarget = false;
 
-        // Title & Description (intentionally dimmed disabled state)
+        // Title & Description
         float textX = 148f;
         float textW = size.x - textX - 28f;
 
@@ -1651,7 +1701,7 @@ public class StartupMenuController : MonoBehaviour
             TextAlignmentOptions.MidlineLeft);
         title.text = "MULTIPLAYER";
         title.characterSpacing = 2.0f;
-        title.color = new Color(0.68f, 0.72f, 0.78f, 0.90f);
+        title.color = StartupMenuTheme.TextPrimary;
 
         TextMeshProUGUI desc = CreateText(
             rect,
@@ -1662,29 +1712,672 @@ public class StartupMenuController : MonoBehaviour
             new Vector2(textX, -104f),
             new Vector2(textW, 134f),
             TextAlignmentOptions.TopLeft);
-        desc.text = "Play online with friends in co-op and survival matches.\nThis mode is currently in development and coming in a future update.";
+        desc.text = "Play online with friends in real time.\nCreate a private room with a shareable code, join a room code, or jump into Global.";
         desc.textWrappingMode = TextWrappingModes.Normal;
         desc.lineSpacing = 6f;
-        desc.color = new Color(0.54f, 0.59f, 0.66f, 0.90f);
+        desc.color = new Color(0.84f, 0.87f, 0.90f, 0.94f);
 
-        TextMeshProUGUI footer = CreateText(
-            rect,
+        // Bottom-left selected badge
+        GameObject badgeObj = new GameObject("SelectedBadge", typeof(RectTransform));
+        badgeObj.transform.SetParent(rect, false);
+        RectTransform badgeRect = badgeObj.GetComponent<RectTransform>();
+        badgeRect.anchorMin = new Vector2(0f, 0f);
+        badgeRect.anchorMax = new Vector2(0f, 0f);
+        badgeRect.pivot = new Vector2(0f, 0f);
+        badgeRect.anchoredPosition = new Vector2(24f, 20f);
+        badgeRect.sizeDelta = new Vector2(148f, 34f);
+
+        multiplayerSelectedBadgeBg = CreateSlicedImage(badgeRect, "BadgeBg", theme.RoundedPanelSprite, new Color(1f, 1f, 1f, 0.08f), false);
+        StretchFull(multiplayerSelectedBadgeBg.rectTransform);
+
+        GameObject checkObj = new GameObject("BadgeCheck", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        checkObj.transform.SetParent(badgeRect, false);
+        RectTransform checkRect = checkObj.GetComponent<RectTransform>();
+        checkRect.anchorMin = new Vector2(0f, 0.5f);
+        checkRect.anchorMax = new Vector2(0f, 0.5f);
+        checkRect.pivot = new Vector2(0f, 0.5f);
+        checkRect.anchoredPosition = new Vector2(14f, 0f);
+        checkRect.sizeDelta = new Vector2(15f, 15f);
+        multiplayerSelectedBadgeIcon = checkObj.GetComponent<UnityEngine.UI.Image>();
+        multiplayerSelectedBadgeIcon.sprite = theme.CheckIcon;
+        multiplayerSelectedBadgeIcon.color = StartupMenuTheme.TextSecondary;
+        multiplayerSelectedBadgeIcon.preserveAspect = true;
+        multiplayerSelectedBadgeIcon.raycastTarget = false;
+
+        multiplayerFooterText = CreateText(
+            badgeRect,
             "CardFooter",
             theme.DisplayFont,
             14.5f,
-            new Vector2(0f, 0f),
-            new Vector2(28f, 26f),
-            new Vector2(size.x - 56f, 22f),
+            new Vector2(0f, 0.5f),
+            new Vector2(36f, 0f),
+            new Vector2(102f, 24f),
             TextAlignmentOptions.MidlineLeft);
-        footer.text = "NOT AVAILABLE YET";
-        footer.characterSpacing = 2.2f;
-        footer.color = new Color(0.46f, 0.50f, 0.56f, 0.85f);
+        multiplayerFooterText.text = "SELECT";
+        multiplayerFooterText.characterSpacing = 1.6f;
+        multiplayerFooterText.color = StartupMenuTheme.TextSecondary;
 
-        // Visible, non-interactable button (strictly disabled)
         multiplayerButton = cardObj.AddComponent<UnityEngine.UI.Button>();
-        multiplayerButton.targetGraphic = cardBg;
+        multiplayerButton.targetGraphic = multiplayerBg;
         multiplayerButton.transition = Selectable.Transition.None;
-        multiplayerButton.interactable = false;
+        multiplayerButton.onClick.AddListener(() => SelectGameMode(ZombieGameMode.Multiplayer));
+
+        MenuButtonVisual visual = cardObj.AddComponent<MenuButtonVisual>();
+        visual.Configure(multiplayerButton, multiplayerBg, multiplayerBorder,
+            StartupMenuTheme.SurfaceCard, new Color(0.075f, 0.095f, 0.125f, 0.98f), new Color(0.045f, 0.055f, 0.072f, 0.98f),
+            StartupMenuTheme.BorderSubtle, new Color(1f, 0.78f, 0.30f, 1f),
+            hoverScale: 1.0f, pressScale: 0.995f,
+            onHoverCue: () => PlayUiClick(confirm: false));
+    }
+
+    private void BuildMultiplayerOverlay(RectTransform parent)
+    {
+        multiplayerOverlay = CreateStretchObject("MultiplayerOverlay", parent);
+        UnityEngine.UI.Image scrim = multiplayerOverlay.AddComponent<UnityEngine.UI.Image>();
+        scrim.color = new Color(0.032f, 0.042f, 0.056f, 1.0f);
+        scrim.raycastTarget = true;
+
+        RectTransform root = multiplayerOverlay.GetComponent<RectTransform>();
+
+        // Subtle atmospheric backdrop art inside overlay
+        if (backdropTexture != null)
+        {
+            GameObject bgArtObj = new GameObject("MpBackdropArt", typeof(RectTransform), typeof(RawImage), typeof(RectMask2D));
+            bgArtObj.transform.SetParent(root, false);
+            RectTransform bgArtRect = bgArtObj.GetComponent<RectTransform>();
+            StretchFull(bgArtRect);
+            RawImage bgArt = bgArtObj.GetComponent<RawImage>();
+            bgArt.texture = backdropTexture;
+            bgArt.uvRect = new Rect(0.05f, 0.08f, 0.90f, 0.84f);
+            bgArt.color = new Color(0.32f, 0.38f, 0.46f, 0.16f);
+            bgArt.raycastTarget = false;
+        }
+
+        // Crisp outer border + top crimson accent bar matching Page 2
+        UnityEngine.UI.Image border = CreateSlicedImage(root, "OverlayBorder", theme.RoundedBorderSprite, new Color(1f, 1f, 1f, 0.22f), false);
+        StretchFull(border.rectTransform);
+
+        GameObject topBar = new GameObject("TopCrimsonBar", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        topBar.transform.SetParent(root, false);
+        RectTransform topBarRect = topBar.GetComponent<RectTransform>();
+        topBarRect.anchorMin = new Vector2(0f, 1f);
+        topBarRect.anchorMax = new Vector2(1f, 1f);
+        topBarRect.pivot = new Vector2(0.5f, 1f);
+        topBarRect.offsetMin = new Vector2(18f, -3f);
+        topBarRect.offsetMax = new Vector2(-18f, 0f);
+        UnityEngine.UI.Image topBarImg = topBar.GetComponent<UnityEngine.UI.Image>();
+        topBarImg.color = new Color(0.84f, 0.20f, 0.17f, 0.95f);
+        topBarImg.raycastTarget = false;
+
+        // Header row
+        CreateSubtleBackButton(root, new Vector2(44f, -38f), () =>
+        {
+            if (!mpBusy) CloseMultiplayerOverlay();
+        });
+
+        TextMeshProUGUI title = CreateText(
+            root, "MpTitle", theme.HeroFont, 44f,
+            new Vector2(0f, 1f), new Vector2(188f, -24f), new Vector2(620f, 52f),
+            TextAlignmentOptions.MidlineLeft);
+        title.text = "MULTIPLAYER LOBBY";
+        title.characterSpacing = 2.4f;
+        title.color = StartupMenuTheme.TextPrimary;
+
+        TextMeshProUGUI sub = CreateText(
+            root, "MpSubtitle", theme.BodyFont, 16f,
+            new Vector2(0f, 1f), new Vector2(188f, -76f), new Vector2(660f, 24f),
+            TextAlignmentOptions.MidlineLeft);
+        sub.text = "Select how you want to deploy into Flooded Grounds with other survivors.";
+        sub.color = new Color(0.72f, 0.77f, 0.84f, 0.92f);
+
+        // Subtle header divider
+        GameObject headDiv = new GameObject("MpHeaderDivider", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        headDiv.transform.SetParent(root, false);
+        RectTransform hdRect = headDiv.GetComponent<RectTransform>();
+        hdRect.anchorMin = new Vector2(0f, 1f);
+        hdRect.anchorMax = new Vector2(1f, 1f);
+        hdRect.pivot = new Vector2(0.5f, 1f);
+        hdRect.anchoredPosition = new Vector2(0f, -118f);
+        hdRect.sizeDelta = new Vector2(-88f, 1f);
+        UnityEngine.UI.Image hdImg = headDiv.GetComponent<UnityEngine.UI.Image>();
+        hdImg.color = new Color(1f, 1f, 1f, 0.12f);
+        hdImg.raycastTarget = false;
+
+        // 3 balanced tactical mode cards centered horizontally & vertically inside the content area (-118 to -740)
+        const float cardW = 342f;
+        const float cardH = 448f;
+        const float gap = 33f;
+        const float totalRowW = cardW * 3f + gap * 2f; // 1092f inside 1180f panel -> exact 44px left/right
+        const float startX = (1180f - totalRowW) * 0.5f;
+        const float contentTop = -118f;
+        const float contentHeight = 740f + contentTop; // 622f
+        const float cardY = contentTop - (contentHeight - cardH) * 0.5f; // -205f -> exact 87px top/bottom
+
+        Color amber = StartupMenuTheme.AccentAmber;
+        Color cyan = new Color(0.28f, 0.78f, 0.98f, 1f);
+        Color emerald = StartupMenuTheme.AvailableGreen;
+
+        // 1. CREATE ROOM
+        BuildMpOptionCard(
+            root, "CreateRoomCard", new Vector2(startX, cardY), new Vector2(cardW, cardH),
+            "CREATE ROOM",
+            "Host a private survival match and generate a unique 6-character code to share with your squad.",
+            "PRIVATE HOST",
+            "UP TO 8 PLAYERS  •  6-CHAR CODE",
+            "CREATE & HOST",
+            amber,
+            theme.MultiplayerIcon,
+            new Rect(0.08f, 0.10f, 0.48f, 0.56f),
+            enablePulseRing: false,
+            HandleCreateRoomClicked);
+
+        // 2. JOIN ROOM
+        RectTransform joinCard = BuildMpOptionCard(
+            root, "JoinRoomCard", new Vector2(startX + cardW + gap, cardY), new Vector2(cardW, cardH),
+            "JOIN ROOM",
+            "Enter a friend's room code or direct IP:PORT below to deploy straight into their session.",
+            "BY CODE",
+            string.Empty,
+            "JOIN SESSION",
+            cyan,
+            theme.CrosshairIcon,
+            new Rect(0.26f, 0.16f, 0.48f, 0.56f),
+            enablePulseRing: false,
+            HandleJoinRoomClicked);
+
+        // Recessed tactical input box inside Join Room card
+        GameObject inputObj = new GameObject("JoinCodeInput", typeof(RectTransform));
+        inputObj.transform.SetParent(joinCard, false);
+        RectTransform inputRect = inputObj.GetComponent<RectTransform>();
+        inputRect.anchorMin = new Vector2(0f, 0f);
+        inputRect.anchorMax = new Vector2(1f, 0f);
+        inputRect.pivot = new Vector2(0.5f, 0f);
+        inputRect.anchoredPosition = new Vector2(0f, 92f);
+        inputRect.sizeDelta = new Vector2(-48f, 52f);
+
+        UnityEngine.UI.Image inBg = CreateSlicedImage(inputRect, "Bg", theme.RoundedPanelSprite, new Color(0.03f, 0.045f, 0.068f, 0.98f), true);
+        StretchFull(inBg.rectTransform);
+        UnityEngine.UI.Image inBorder = CreateSlicedImage(inputRect, "Border", theme.RoundedBorderSprite, new Color(cyan.r, cyan.g, cyan.b, 0.42f), false);
+        StretchFull(inBorder.rectTransform);
+
+        GameObject textArea = new GameObject("TextArea", typeof(RectTransform), typeof(RectMask2D));
+        textArea.transform.SetParent(inputRect, false);
+        RectTransform taRect = textArea.GetComponent<RectTransform>();
+        taRect.anchorMin = Vector2.zero;
+        taRect.anchorMax = Vector2.one;
+        taRect.offsetMin = new Vector2(14f, 6f);
+        taRect.offsetMax = new Vector2(-14f, -6f);
+
+        TextMeshProUGUI ph = CreateText(taRect, "Placeholder", theme.BodyFont, 15.5f, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, TextAlignmentOptions.Center);
+        StretchFull(ph.rectTransform);
+        ph.text = "ENTER ROOM CODE...";
+        ph.characterSpacing = 1.6f;
+        ph.color = new Color(0.45f, 0.54f, 0.64f, 0.85f);
+
+        TextMeshProUGUI txt = CreateText(taRect, "Text", theme.DisplayFont, 23f, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, TextAlignmentOptions.Center);
+        StretchFull(txt.rectTransform);
+        txt.color = StartupMenuTheme.TextPrimary;
+        txt.characterSpacing = 3.8f;
+
+        joinCodeInput = inputObj.AddComponent<TMP_InputField>();
+        joinCodeInput.targetGraphic = inBg;
+        joinCodeInput.textViewport = taRect;
+        joinCodeInput.textComponent = txt;
+        joinCodeInput.placeholder = ph;
+        joinCodeInput.fontAsset = theme.DisplayFont;
+        joinCodeInput.pointSize = 23f;
+        joinCodeInput.characterLimit = 22;
+        joinCodeInput.customCaretColor = true;
+        joinCodeInput.caretColor = cyan;
+        joinCodeInput.caretWidth = 2;
+        joinCodeInput.selectionColor = new Color(cyan.r, cyan.g, cyan.b, 0.28f);
+        joinCodeInput.contentType = TMP_InputField.ContentType.Standard;
+        joinCodeInput.onValueChanged.AddListener(v =>
+        {
+            if (v != null && v != v.ToUpperInvariant())
+            {
+                joinCodeInput.SetTextWithoutNotify(v.ToUpperInvariant());
+            }
+        });
+        joinCodeInput.onSelect.AddListener(_ => inBorder.color = cyan);
+        joinCodeInput.onDeselect.AddListener(_ => inBorder.color = new Color(cyan.r, cyan.g, cyan.b, 0.42f));
+
+        // 3. GLOBAL
+        BuildMpOptionCard(
+            root, "GlobalRoomCard", new Vector2(startX + (cardW + gap) * 2f, cardY), new Vector2(cardW, cardH),
+            "GLOBAL",
+            "Join any open public survivor lobby instantly with no room code and no restrictions.",
+            "OPEN LOBBY",
+            "NO CODE  •  INSTANT MATCH",
+            "PLAY GLOBAL",
+            emerald,
+            theme.RadioTowerIcon,
+            new Rect(0.44f, 0.14f, 0.48f, 0.56f),
+            enablePulseRing: true,
+            HandleGlobalClicked);
+
+        // Created room code banner (revealed after clicking CREATE ROOM)
+        createdRoomPanel = new GameObject("CreatedRoomBanner", typeof(RectTransform));
+        createdRoomPanel.transform.SetParent(root, false);
+        RectTransform crRect = createdRoomPanel.GetComponent<RectTransform>();
+        crRect.anchorMin = new Vector2(0f, 0f);
+        crRect.anchorMax = new Vector2(1f, 0f);
+        crRect.pivot = new Vector2(0.5f, 0f);
+        crRect.anchoredPosition = new Vector2(0f, 68f);
+        crRect.sizeDelta = new Vector2(-88f, 84f);
+
+        UnityEngine.UI.Image crBg = CreateSlicedImage(crRect, "Bg", theme.RoundedPanelSprite, new Color(0.06f, 0.085f, 0.115f, 0.98f), false);
+        StretchFull(crBg.rectTransform);
+        UnityEngine.UI.Image crBorder = CreateSlicedImage(crRect, "Border", theme.RoundedBorderSprite, amber, false);
+        StretchFull(crBorder.rectTransform);
+
+        GameObject crStripe = new GameObject("LeftStripe", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        crStripe.transform.SetParent(crRect, false);
+        RectTransform csRect = crStripe.GetComponent<RectTransform>();
+        csRect.anchorMin = new Vector2(0f, 0f);
+        csRect.anchorMax = new Vector2(0f, 1f);
+        csRect.pivot = new Vector2(0f, 0.5f);
+        csRect.offsetMin = new Vector2(2f, 10f);
+        csRect.offsetMax = new Vector2(8f, -10f);
+        UnityEngine.UI.Image csImg = crStripe.GetComponent<UnityEngine.UI.Image>();
+        csImg.color = amber;
+        csImg.raycastTarget = false;
+
+        TextMeshProUGUI crHint = CreateText(
+            crRect, "Hint", theme.BodyFont, 12.5f,
+            new Vector2(0f, 1f), new Vector2(28f, -14f), new Vector2(260f, 18f),
+            TextAlignmentOptions.MidlineLeft);
+        crHint.text = "SHARE THIS ROOM CODE";
+        crHint.characterSpacing = 2.6f;
+        crHint.color = new Color(0.70f, 0.76f, 0.84f, 0.9f);
+
+        GameObject codeChip = new GameObject("CodeChip", typeof(RectTransform));
+        codeChip.transform.SetParent(crRect, false);
+        RectTransform ccRect = codeChip.GetComponent<RectTransform>();
+        ccRect.anchorMin = new Vector2(0f, 0f);
+        ccRect.anchorMax = new Vector2(0f, 0f);
+        ccRect.pivot = new Vector2(0f, 0f);
+        ccRect.anchoredPosition = new Vector2(26f, 12f);
+        ccRect.sizeDelta = new Vector2(240f, 40f);
+        UnityEngine.UI.Image ccBg = CreateSlicedImage(ccRect, "Bg", theme.RoundedPanelSprite, new Color(0.025f, 0.035f, 0.05f, 0.98f), false);
+        StretchFull(ccBg.rectTransform);
+        UnityEngine.UI.Image ccBorder = CreateSlicedImage(ccRect, "Border", theme.RoundedBorderSprite, new Color(amber.r, amber.g, amber.b, 0.5f), false);
+        StretchFull(ccBorder.rectTransform);
+
+        createdRoomCodeText = CreateText(
+            ccRect, "CodeLabel", theme.HeroFont, 27f,
+            new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(228f, 38f),
+            TextAlignmentOptions.Center);
+        createdRoomCodeText.characterSpacing = 6.0f;
+        createdRoomCodeText.color = amber;
+        createdRoomCodeText.text = "------";
+
+        UnityEngine.UI.Button copyBtn = CreateAccentButton(
+            crRect, "CopyCodeBtn", "COPY CODE",
+            new Vector2(1f, 0.5f), new Vector2(-264f, 0f), new Vector2(174f, 48f),
+            new Color(0.14f, 0.18f, 0.24f, 0.98f),
+            new Color(1f, 1f, 1f, 0.32f),
+            StartupMenuTheme.TextPrimary,
+            () =>
+            {
+                if (!string.IsNullOrEmpty(GameSessionConfig.RoomCode))
+                {
+                    GUIUtility.systemCopyBuffer = GameSessionConfig.RoomCode;
+                    if (copyCodeButtonLabel != null) copyCodeButtonLabel.text = "COPIED  ✓";
+                    SetMpStatus($"Code {GameSessionConfig.RoomCode} copied to clipboard.", emerald);
+                    PlayUiClick(confirm: false);
+                }
+            },
+            out copyCodeButtonLabel);
+        copyBtn.gameObject.SetActive(true);
+
+        CreatePrimaryButton(
+            crRect, "LaunchHostBtn", "DEPLOY NOW", theme.PlayChevronIcon,
+            new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(224f, 50f),
+            iconOnLeft: true, LaunchIntoGameplay);
+
+        createdRoomPanel.SetActive(false);
+
+        // Footer status row
+        GameObject footRow = new GameObject("MpFooterStatus", typeof(RectTransform));
+        footRow.transform.SetParent(root, false);
+        RectTransform frRect = footRow.GetComponent<RectTransform>();
+        frRect.anchorMin = new Vector2(0.5f, 0f);
+        frRect.anchorMax = new Vector2(0.5f, 0f);
+        frRect.pivot = new Vector2(0.5f, 0f);
+        frRect.anchoredPosition = new Vector2(0f, 18f);
+        frRect.sizeDelta = new Vector2(980f, 34f);
+
+        GameObject sDotObj = new GameObject("StatusDot", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        sDotObj.transform.SetParent(frRect, false);
+        RectTransform sdRect = sDotObj.GetComponent<RectTransform>();
+        sdRect.anchorMin = new Vector2(0f, 0.5f);
+        sdRect.anchorMax = new Vector2(0f, 0.5f);
+        sdRect.pivot = new Vector2(0f, 0.5f);
+        sdRect.anchoredPosition = new Vector2(0f, 0f);
+        sdRect.sizeDelta = new Vector2(8f, 8f);
+        mpStatusDot = sDotObj.GetComponent<UnityEngine.UI.Image>();
+        mpStatusDot.sprite = theme.PillSprite;
+        mpStatusDot.color = new Color(0.5f, 0.56f, 0.64f, 0.0f);
+        mpStatusDot.raycastTarget = false;
+
+        mpStatusText = CreateText(
+            frRect, "MpStatusText", theme.BodyFont, 15.5f,
+            new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(940f, 30f),
+            TextAlignmentOptions.Center);
+        mpStatusText.color = StartupMenuTheme.TextSecondary;
+        mpStatusText.text = string.Empty;
+
+        multiplayerOverlay.SetActive(false);
+    }
+
+    private RectTransform BuildMpOptionCard(
+        RectTransform parent, string name, Vector2 topLeftPos, Vector2 size,
+        string heading, string description, string pillLabel, string specLine, string buttonLabel,
+        Color accent, Sprite iconSprite, Rect artUvRect, bool enablePulseRing, Action onClick)
+    {
+        GameObject cardObj = new GameObject(name, typeof(RectTransform));
+        cardObj.transform.SetParent(parent, false);
+        RectTransform rect = cardObj.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0f, 1f);
+        rect.anchoredPosition = topLeftPos;
+        rect.sizeDelta = size;
+
+        Color baseBg = new Color(0.055f, 0.068f, 0.090f, 0.96f);
+        Color hoverBg = new Color(0.078f, 0.098f, 0.130f, 0.98f);
+        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, baseBg, true);
+        StretchFull(bg.rectTransform);
+
+        // Masked interior art + top radial accent wash
+        GameObject maskObj = new GameObject("CardMask", typeof(RectTransform), typeof(RectMask2D));
+        maskObj.transform.SetParent(rect, false);
+        RectTransform maskRect = maskObj.GetComponent<RectTransform>();
+        StretchFull(maskRect);
+        maskRect.offsetMin = new Vector2(2f, 2f);
+        maskRect.offsetMax = new Vector2(-2f, -2f);
+
+        if (backdropTexture != null)
+        {
+            GameObject artObj = new GameObject("CardArt", typeof(RectTransform), typeof(RawImage));
+            artObj.transform.SetParent(maskRect, false);
+            StretchFull(artObj.GetComponent<RectTransform>());
+            RawImage artImg = artObj.GetComponent<RawImage>();
+            artImg.texture = backdropTexture;
+            artImg.uvRect = artUvRect;
+            artImg.color = new Color(0.55f, 0.62f, 0.72f, 0.14f);
+            artImg.raycastTarget = false;
+        }
+
+        // Subtle tinted accent glow strip along the top edge
+        GameObject topGlow = new GameObject("TopAccentStrip", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+        topGlow.transform.SetParent(maskRect, false);
+        RectTransform tgRect = topGlow.GetComponent<RectTransform>();
+        tgRect.anchorMin = new Vector2(0f, 1f);
+        tgRect.anchorMax = new Vector2(1f, 1f);
+        tgRect.pivot = new Vector2(0.5f, 1f);
+        tgRect.anchoredPosition = Vector2.zero;
+        tgRect.sizeDelta = new Vector2(0f, 4f);
+        UnityEngine.UI.Image tgImg = topGlow.GetComponent<UnityEngine.UI.Image>();
+        tgImg.color = new Color(accent.r, accent.g, accent.b, 0.90f);
+        tgImg.raycastTarget = false;
+
+        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, new Color(accent.r, accent.g, accent.b, 0.42f), false);
+        StretchFull(border.rectTransform);
+
+        // Status pill top-right
+        CreateStatusPill(rect, name + "Pill", pillLabel, null, accent, showDot: true);
+
+        // Circular emblem badge with icon (+ optional live pulse ring on Global)
+        GameObject emblemObj = new GameObject("Emblem", typeof(RectTransform));
+        emblemObj.transform.SetParent(rect, false);
+        RectTransform emRect = emblemObj.GetComponent<RectTransform>();
+        emRect.anchorMin = new Vector2(0.5f, 1f);
+        emRect.anchorMax = new Vector2(0.5f, 1f);
+        emRect.pivot = new Vector2(0.5f, 1f);
+        emRect.anchoredPosition = new Vector2(0f, -68f);
+        emRect.sizeDelta = new Vector2(84f, 84f);
+
+        if (enablePulseRing)
+        {
+            GameObject pulseObj = new GameObject("PulseRing", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            pulseObj.transform.SetParent(emRect, false);
+            RectTransform prRect = pulseObj.GetComponent<RectTransform>();
+            StretchFull(prRect);
+            globalPulseRing = pulseObj.GetComponent<UnityEngine.UI.Image>();
+            globalPulseRing.sprite = theme.RoundedBorderSprite;
+            globalPulseRing.type = UnityEngine.UI.Image.Type.Sliced;
+            globalPulseRing.color = new Color(accent.r, accent.g, accent.b, 0.45f);
+            globalPulseRing.raycastTarget = false;
+        }
+
+        UnityEngine.UI.Image emBg = CreateSlicedImage(emRect, "EmblemBg", theme.RoundedPanelSprite, new Color(accent.r, accent.g, accent.b, 0.14f), false);
+        StretchFull(emBg.rectTransform);
+        UnityEngine.UI.Image emBorder = CreateSlicedImage(emRect, "EmblemBorder", theme.RoundedBorderSprite, new Color(accent.r, accent.g, accent.b, 0.72f), false);
+        StretchFull(emBorder.rectTransform);
+
+        if (iconSprite != null)
+        {
+            GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            iconObj.transform.SetParent(emRect, false);
+            RectTransform iRect = iconObj.GetComponent<RectTransform>();
+            iRect.anchorMin = new Vector2(0.5f, 0.5f);
+            iRect.anchorMax = new Vector2(0.5f, 0.5f);
+            iRect.pivot = new Vector2(0.5f, 0.5f);
+            iRect.sizeDelta = new Vector2(42f, 42f);
+            UnityEngine.UI.Image iImg = iconObj.GetComponent<UnityEngine.UI.Image>();
+            iImg.sprite = iconSprite;
+            iImg.color = accent;
+            iImg.preserveAspect = true;
+            iImg.raycastTarget = false;
+        }
+
+        // Heading
+        TextMeshProUGUI title = CreateText(
+            rect, "Title", theme.HeroFont, 34f,
+            new Vector2(0.5f, 1f), new Vector2(0f, -170f), new Vector2(size.x - 36f, 42f),
+            TextAlignmentOptions.Center);
+        title.text = heading;
+        title.characterSpacing = 2.2f;
+        title.color = StartupMenuTheme.TextPrimary;
+
+        // Description
+        TextMeshProUGUI desc = CreateText(
+            rect, "Desc", theme.BodyFont, 15.5f,
+            new Vector2(0.5f, 1f), new Vector2(0f, -218f), new Vector2(size.x - 46f, 76f),
+            TextAlignmentOptions.Top);
+        desc.text = description;
+        desc.textWrappingMode = TextWrappingModes.Normal;
+        desc.lineSpacing = 5f;
+        desc.color = new Color(0.76f, 0.81f, 0.87f, 0.92f);
+
+        // Optional compact spec line above button
+        if (!string.IsNullOrEmpty(specLine))
+        {
+            TextMeshProUGUI spec = CreateText(
+                rect, "SpecLine", theme.DisplayFont, 13f,
+                new Vector2(0.5f, 0f), new Vector2(0f, 102f), new Vector2(size.x - 44f, 24f),
+                TextAlignmentOptions.Center);
+            spec.text = specLine;
+            spec.characterSpacing = 2.2f;
+            spec.color = new Color(accent.r, accent.g, accent.b, 0.90f);
+        }
+
+        // Card hover interaction on the background panel
+        UnityEngine.UI.Button cardBtn = cardObj.AddComponent<UnityEngine.UI.Button>();
+        cardBtn.targetGraphic = bg;
+        cardBtn.transition = Selectable.Transition.None;
+        MenuButtonVisual cardVisual = cardObj.AddComponent<MenuButtonVisual>();
+        cardVisual.Configure(cardBtn, bg, border,
+            baseBg, hoverBg, baseBg,
+            new Color(accent.r, accent.g, accent.b, 0.42f),
+            new Color(accent.r, accent.g, accent.b, 0.96f),
+            hoverScale: 1.0f, pressScale: 0.996f,
+            onHoverCue: () => PlayUiClick(confirm: false));
+
+        // Accent CTA button at bottom
+        Color btnFill = Color.Lerp(accent, new Color(0.06f, 0.08f, 0.11f, 1f), 0.72f);
+        Color btnBorder = new Color(accent.r, accent.g, accent.b, 0.90f);
+        CreateAccentButton(
+            rect, name + "Btn", buttonLabel,
+            new Vector2(0.5f, 0f), new Vector2(0f, 24f), new Vector2(size.x - 48f, 54f),
+            btnFill, btnBorder, StartupMenuTheme.TextPrimary, onClick, out _);
+
+        return rect;
+    }
+
+    private UnityEngine.UI.Button CreateAccentButton(
+        RectTransform parent, string objectName, string labelText,
+        Vector2 anchor, Vector2 position, Vector2 size,
+        Color fillColor, Color borderColor, Color textColor,
+        Action onClick, out TextMeshProUGUI outLabel)
+    {
+        GameObject btnObj = new GameObject(objectName, typeof(RectTransform));
+        btnObj.transform.SetParent(parent, false);
+        RectTransform rect = btnObj.GetComponent<RectTransform>();
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = anchor;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+
+        UnityEngine.UI.Image bg = CreateSlicedImage(rect, "Bg", theme.RoundedPanelSprite, fillColor, true);
+        StretchFull(bg.rectTransform);
+        UnityEngine.UI.Image border = CreateSlicedImage(rect, "Border", theme.RoundedBorderSprite, borderColor, false);
+        StretchFull(border.rectTransform);
+
+        outLabel = CreateText(
+            rect, "Label", theme.DisplayFont, 19f,
+            new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size.x - 16f, size.y - 6f),
+            TextAlignmentOptions.Center);
+        outLabel.text = labelText;
+        outLabel.characterSpacing = 2.4f;
+        outLabel.color = textColor;
+        outLabel.raycastTarget = false;
+
+        UnityEngine.UI.Button btn = btnObj.AddComponent<UnityEngine.UI.Button>();
+        btn.targetGraphic = bg;
+        btn.transition = Selectable.Transition.None;
+        btn.onClick.AddListener(() => onClick?.Invoke());
+
+        Color hoverFill = Color.Lerp(fillColor, borderColor, 0.35f);
+        Color pressFill = Color.Lerp(fillColor, Color.black, 0.25f);
+        MenuButtonVisual visual = btnObj.AddComponent<MenuButtonVisual>();
+        visual.Configure(btn, bg, border,
+            fillColor, hoverFill, pressFill,
+            borderColor, Color.white,
+            hoverScale: 1.0f, pressScale: 0.985f,
+            onHoverCue: () => PlayUiClick(confirm: false));
+
+        return btn;
+    }
+
+    private void SetMpStatus(string msg, Color dotColor)
+    {
+        if (mpStatusText != null)
+        {
+            mpStatusText.text = msg;
+        }
+        if (mpStatusDot != null)
+        {
+            mpStatusDot.color = string.IsNullOrEmpty(msg) ? new Color(0f, 0f, 0f, 0f) : dotColor;
+        }
+    }
+
+    private void OpenMultiplayerOverlay()
+    {
+        if (multiplayerOverlay == null) return;
+        mpBusy = false;
+        if (createdRoomPanel != null) createdRoomPanel.SetActive(false);
+        if (copyCodeButtonLabel != null) copyCodeButtonLabel.text = "COPY CODE";
+        SetMpStatus(string.Empty, Color.clear);
+        multiplayerOverlay.SetActive(true);
+        multiplayerOverlay.transform.SetAsLastSibling();
+    }
+
+    private void CloseMultiplayerOverlay()
+    {
+        if (multiplayerOverlay != null) multiplayerOverlay.SetActive(false);
+        MultiplayerManager.Instance?.Disconnect(notifyRemote: true);
+    }
+
+    private void HandleCreateRoomClicked()
+    {
+        if (mpBusy) return;
+        PlayUiClick(confirm: true);
+        MultiplayerManager mp = MultiplayerManager.EnsureInstance();
+        string code = mp.CreateRoom(GameSessionConfig.PlayerName, isGlobal: false);
+        if (!string.IsNullOrEmpty(code))
+        {
+            if (createdRoomCodeText != null) createdRoomCodeText.text = code;
+            if (copyCodeButtonLabel != null) copyCodeButtonLabel.text = "COPY CODE";
+            if (createdRoomPanel != null) createdRoomPanel.SetActive(true);
+            SetMpStatus("Room is live! Share the code above, then click DEPLOY NOW.", StartupMenuTheme.AccentAmber);
+        }
+        else
+        {
+            SetMpStatus(mp.StatusMessage, StartupMenuTheme.PrimaryCrimsonHover);
+        }
+    }
+
+    private void HandleJoinRoomClicked()
+    {
+        if (mpBusy) return;
+        string code = joinCodeInput != null ? joinCodeInput.text.Trim() : string.Empty;
+        if (string.IsNullOrEmpty(code))
+        {
+            SetMpStatus("Please enter a room code first.", StartupMenuTheme.AccentAmber);
+            PlayUiClick(confirm: false);
+            return;
+        }
+
+        PlayUiClick(confirm: true);
+        mpBusy = true;
+        SetMpStatus($"Searching for room {code}...", new Color(0.28f, 0.78f, 0.98f, 1f));
+        MultiplayerManager mp = MultiplayerManager.EnsureInstance();
+        mp.JoinRoom(GameSessionConfig.PlayerName, code, (ok, msg) =>
+        {
+            mpBusy = false;
+            SetMpStatus(msg, ok ? StartupMenuTheme.AvailableGreen : StartupMenuTheme.PrimaryCrimsonHover);
+            if (ok)
+            {
+                LaunchIntoGameplay();
+            }
+        });
+    }
+
+    private void HandleGlobalClicked()
+    {
+        if (mpBusy) return;
+        PlayUiClick(confirm: true);
+        mpBusy = true;
+        SetMpStatus("Matching into an open Global lobby...", StartupMenuTheme.AvailableGreen);
+        MultiplayerManager mp = MultiplayerManager.EnsureInstance();
+        mp.JoinGlobal(GameSessionConfig.PlayerName, (ok, msg) =>
+        {
+            mpBusy = false;
+            SetMpStatus(msg, ok ? StartupMenuTheme.AvailableGreen : StartupMenuTheme.PrimaryCrimsonHover);
+            if (ok)
+            {
+                LaunchIntoGameplay();
+            }
+        });
+    }
+
+    private void LaunchIntoGameplay()
+    {
+        if (launchTriggered) return;
+        launchTriggered = true;
+        PlayUiClick(confirm: true);
+        OnContinueClicked?.Invoke();
+
+        string detail = GameSessionConfig.SelectedJoinType == MultiplayerJoinType.Global
+            ? $"Entering Global session as {GameSessionConfig.PlayerName}..."
+            : $"Joining room {GameSessionConfig.RoomCode} as {GameSessionConfig.PlayerName}...";
+        SetLoadingProgress(0.03f, "PHASE 01 / 06", detail);
+        ShowLoadingPage();
+        launchRequestedCallback?.Invoke();
     }
 
     private void CreateStatusPill(
@@ -1937,6 +2630,8 @@ public class StartupMenuController : MonoBehaviour
     private void RefreshModeSelectionVisuals()
     {
         bool singleSelected = selectedMode == ZombieGameMode.SinglePlayer;
+        bool multiSelected = selectedMode == ZombieGameMode.Multiplayer;
+
         if (singlePlayerBg != null)
         {
             singlePlayerBg.color = singleSelected ? new Color(0.055f, 0.068f, 0.088f, 0.94f) : StartupMenuTheme.SurfaceCard;
@@ -1958,6 +2653,28 @@ public class StartupMenuController : MonoBehaviour
             singlePlayerFooterText.text = singleSelected ? "SELECTED" : "SELECT";
             singlePlayerFooterText.color = singleSelected ? new Color(0.08f, 0.06f, 0.04f, 1f) : StartupMenuTheme.TextSecondary;
         }
+
+        if (multiplayerBg != null)
+        {
+            multiplayerBg.color = multiSelected ? new Color(0.055f, 0.068f, 0.088f, 0.94f) : StartupMenuTheme.SurfaceCard;
+        }
+        if (multiplayerBorder != null)
+        {
+            multiplayerBorder.color = multiSelected ? StartupMenuTheme.AccentAmber : StartupMenuTheme.BorderSubtle;
+        }
+        if (multiplayerSelectedBadgeBg != null)
+        {
+            multiplayerSelectedBadgeBg.color = multiSelected ? StartupMenuTheme.AccentAmber : new Color(1f, 1f, 1f, 0.08f);
+        }
+        if (multiplayerSelectedBadgeIcon != null)
+        {
+            multiplayerSelectedBadgeIcon.color = multiSelected ? new Color(0.08f, 0.06f, 0.04f, 1f) : StartupMenuTheme.TextSecondary;
+        }
+        if (multiplayerFooterText != null)
+        {
+            multiplayerFooterText.text = multiSelected ? "SELECTED" : "SELECT";
+            multiplayerFooterText.color = multiSelected ? new Color(0.08f, 0.06f, 0.04f, 1f) : StartupMenuTheme.TextSecondary;
+        }
     }
 
     private void RefreshDeploymentSummary()
@@ -1971,7 +2688,8 @@ public class StartupMenuController : MonoBehaviour
         }
         if (deploymentModeSummaryText != null)
         {
-            deploymentModeSummaryText.text = "MODE: <color=#E59C29><b>SINGLE PLAYER</b></color>";
+            string modeLabel = GameSessionConfig.GetModeDisplayName(selectedMode);
+            deploymentModeSummaryText.text = $"MODE: <color=#E59C29><b>{modeLabel}</b></color>";
         }
     }
 

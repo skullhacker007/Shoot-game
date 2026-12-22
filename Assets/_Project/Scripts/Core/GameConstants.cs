@@ -25,6 +25,7 @@ public static class GameConstants
     public const string BodyFontResourcePath = "Fonts & Materials/Roboto-Bold SDF";
     public const string PosterResourcePath = "UI/ZombieHunterPoster";
     public const string BackdropResourcePath = "UI/ZombieHunterBackdrop";
+    public const string CompanyLogoResourcePath = "UI/DotPhoenixLogo";
     public const string ProjectConfigAssetFolder = "Assets/_Project/Resources/Config";
 }
 

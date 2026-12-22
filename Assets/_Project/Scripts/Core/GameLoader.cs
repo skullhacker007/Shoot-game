@@ -5,10 +5,10 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Controls the startup flow: presents the 3-page startup menu in LoaderScene
-/// (Page 1: Poster, Page 2: Player & Game Mode Selection, Page 3: Cinematic Loading Screen),
+/// Controls the startup flow: displays the Dot Phoenix Solutions company splash screen first in LoaderScene,
+/// then presents the 3-page startup menu (Page 1: Poster, Page 2: Player & Game Mode Selection, Page 3: Cinematic Loading Screen),
 /// initializes the selected mode, and runs all heavy initialization asynchronously before gameplay starts.
-/// When spawned directly inside SampleScene (e.g. Game Over restart), skips Pages 1-2 and goes straight to Page 3.
+/// When spawned directly inside SampleScene (e.g. Game Over restart), skips the splash and Pages 1-2 and goes straight to Page 3.
 /// </summary>
 public class GameLoader : MonoBehaviour
 {
@@ -24,6 +24,8 @@ public class GameLoader : MonoBehaviour
     public static bool IsGameplayStarted { get; private set; }
 
     private StartupMenuController menuController;
+    private CompanySplashScreen companySplash;
+    private bool startedFromLoaderScene;
     private bool launchRequested;
 
     // Loading watchdog: if no loading progress for this long, restart the load automatically.
@@ -95,17 +97,47 @@ public class GameLoader : MonoBehaviour
         IsLoadingComplete = false;
         IsGameplayStarted = false;
 
-        bool startedFromLoaderScene = SceneManager.GetActiveScene().name == LoaderSceneName;
+        startedFromLoaderScene = SceneManager.GetActiveScene().name == LoaderSceneName;
         launchRequested = !startedFromLoaderScene;
+
+        if (startedFromLoaderScene)
+        {
+            // Show the Dot Phoenix Solutions company splash first; initialize the menu right as it finishes.
+            companySplash = gameObject.AddComponent<CompanySplashScreen>();
+        }
+        else
+        {
+            InitializeStartupMenu(startOnLoadingPage: true);
+        }
+    }
+
+    private void InitializeStartupMenu(bool startOnLoadingPage, AudioSource existingMenuMusicSource = null)
+    {
+        if (menuController != null)
+        {
+            return;
+        }
 
         menuController = gameObject.AddComponent<StartupMenuController>();
         menuController.Initialize(
-            startOnLoadingPage: !startedFromLoaderScene,
-            onLaunchRequested: () => launchRequested = true);
+            startOnLoadingPage: startOnLoadingPage,
+            onLaunchRequested: () => launchRequested = true,
+            existingMenuMusicSource: existingMenuMusicSource);
     }
 
     private IEnumerator Start()
     {
+        if (companySplash != null)
+        {
+            yield return StartCoroutine(companySplash.PlayRoutine(onComplete: () =>
+            {
+                AudioSource music = companySplash != null ? companySplash.TakeMusicSource() : null;
+                InitializeStartupMenu(startOnLoadingPage: false, existingMenuMusicSource: music);
+            }));
+            Destroy(companySplash);
+            companySplash = null;
+        }
+
         // Wait on Pages 1 & 2 until the player clicks Continue on Mode Select (or immediately proceed on reload).
         while (!launchRequested)
         {

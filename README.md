@@ -63,13 +63,13 @@ git lfs pull
 #### `Assets/_Project/` (Game Workspace)
 Top-level folders: `Animations/`, `Characters/`, `Resources/`, `Scenes/`, `Scripts/`, `Shaders/` (no empty folders remain).
 
-- **`Scripts/`** — Compiled via **`Shoot.Runtime.asmdef`** (gameplay) and **`Editor/Shoot.Editor.asmdef`** (editor tools). Grouped into `Core/`, `Player/`, `Camera/`, `UI/`, `Combat/`, `World/`, `Pickups/`, `Vehicles/`, `Audio/`, and `Editor/`:
+- **`Scripts/`** — Compiled via **`Shoot.Runtime.asmdef`** (gameplay) and **`Editor/Shoot.Editor.asmdef`** (editor tools). Grouped into `Core/`, `Player/`, `Camera/`, `UI/`, `Combat/`, `World/`, `Pickups/`, `Vehicles/`, `Audio/`, `Multiplayer/`, and `Editor/`:
 
   - **`Core/`**
     - `GameConstants.cs` — Centralized scene names/paths, `Resources/` paths, default weapon (`AK74`), font/UI paths, and `GameLayers` aligned with `TagManager.asset`.
     - `GameInput.cs` — Centralized runtime `InputActionAsset` (`Player` action map) binding keyboard, mouse, and gamepad actions (`Move`, `Look`, `Scroll`, `Jump`, `Sprint`, `RunModifier`, `Crouch`, `Prone`, `Fire`, `HeavyAttack`, `Reload`, `Zoom`, `SwapWeapon`, `DropWeapon`, `Heal`, `Talk`, `Pause`, `ToggleCursor`, `Confirm`).
     - `GameSettings.cs` — `PlayerPrefs`-persisted user settings for `MouseSensitivity` (`0.04`–`0.50`, default `0.16`) and `MasterVolume` (default `0.85`), with `Changed` event.
-    - `GameSessionConfig.cs` — Stores player callsign (`PlayerPrefs`) and selected `ZombieGameMode` (`SinglePlayer` available; `Multiplayer` disabled / Coming Soon) across scene loading.
+    - `GameSessionConfig.cs` — Stores player callsign (`PlayerPrefs`), selected `ZombieGameMode` (`SinglePlayer` and `Multiplayer` enabled), `MultiplayerJoinType` (`CreateRoom`, `JoinRoom`, `Global`), and generated/entered 6-character `RoomCode` across scene loading.
     - `BlobShadow.cs` — Lightweight contact blob shadow quad placed beneath characters and zombies using a single shared procedural texture/material/mesh so actors stay grounded with directional shadows disabled.
     - `Health.cs` — Shared health component: player starts at `100 HP` (no regen, zero = game over). `Heal(amount)` restores health up to max. Zombie HP is configured per archetype in `ZombieCatalog` (`100`–`220 HP`).
     - `CharacterSpawner.cs` — `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]`: skips scenes that already have a `HumanController` or `Conquerror.Interaction.Interactor` (and `Scene_A` / `LoaderScene` standalone). Boots `GameLoader` if gameplay has not started through `LoaderScene`, otherwise sets `targetFrameRate = 60` / `vSyncCount = 1`, disables scene shadows, spawns `Adventure_Male` as `"Man"`, configures `Health` (`100 HP`), adds `PlayerInventory`, builds the HUD via `HudBootstrap`, equips `"AK74"` by default, attaches `ThirdPersonCamera` on `Camera.main`, and delegates pickups to `PickupSpawner` and the world to `WorldBootstrap`.
@@ -82,7 +82,7 @@ Top-level folders: `Animations/`, `Characters/`, `Resources/`, `Scenes/`, `Scrip
     - `WeaponConfig.cs` — `WeaponConfigSO` `ScriptableObject` and runtime weapon specification structs/registry (`WeaponCatalog`) backed by `Resources/Config/WeaponCatalog.asset` with deterministic code defaults.
     - `WeaponCatalogSO.cs` — `ScriptableObject` container holding the list of `WeaponConfigSO` entries.
     - `PlayerWeaponIK.cs` — Procedural weapon carry axes, Humanoid hand/elbow IK, and two-bone left-arm IK separated from combat/inventory state.
-    - `PlayerWeapons.cs` — `[DefaultExecutionOrder(25)]`, `[RequireComponent(typeof(Interactor))]`. Two-slot equipped + back-holster weapon system with magazine/reserve ammo & reload (`R` / Gamepad West), `Tab` swap, `Q` drop, `Left Mouse` fire/slash, `Right Mouse` bash/heavy cleave, firearm scaling, and back-tuck while swimming. Uses `PlayerWeaponIK` and zero-GC `RaycastNonAlloc` / `OverlapSphereNonAlloc`.
+    - `PlayerWeapons.cs` — `[DefaultExecutionOrder(25)]`, `[RequireComponent(typeof(Interactor))]`. Two-slot equipped + back-holster weapon system with magazine/reserve ammo & reload (`R` / Gamepad West), `Tab` swap, `Q` drop, `Left Mouse` fire/slash, `Right Mouse` bash/heavy cleave, firearm scaling, back-tuck while swimming, and `ShotFired` / `MeleeSwung` events for multiplayer sync. Uses `PlayerWeaponIK` and zero-GC `RaycastNonAlloc` / `OverlapSphereNonAlloc`.
 
   - **`Camera/`**
     - `ThirdPersonCamera.cs` — 360° cursor-locked mouse look (`Esc` or `Left Alt` unlocks; `Left Click` re-locks), tracks `HumanController.CameraFocusHeight`, scroll zoom (`2.2`–`9 m`), hold `Z` for shoulder ADS zoom (`FOV 34°`, `2.4 m` distance, `0.7 m` shoulder offset, `0.55×` look speed, tighter spread), and `SphereCast` wall collision pull-in.
@@ -112,11 +112,16 @@ Top-level folders: `Animations/`, `Characters/`, `Resources/`, `Scenes/`, `Scrip
 
   - **`UI/`**
     - `StartupMenuTheme.cs` — Shared dark survival palette tokens, TMP font loaders (`Oswald Bold SDF` / `Roboto-Bold SDF`), 9-sliced panel sprites, gradients, and SDF vector icons.
-    - `StartupMenuController.cs` — Runtime-built 3-page startup menu (Page 1: `ZOMBIE HUNTER` poster + `PLAY NOW`; Page 2: Player Name, `Single Player` / disabled `Multiplayer`, `CONTINUE`; Page 3: cinematic loading progress screen).
+    - `StartupMenuController.cs` — Runtime-built 3-page startup menu (Page 1: `ZOMBIE HUNTER` poster + `PLAY NOW`; Page 2: Player Name, selectable `Single Player` & `Multiplayer` cards, plus the centered 3-card **Multiplayer Lobby** overlay with **Create Room**, **Join Room**, and **Global**; Page 3: cinematic loading progress screen).
     - `HudBootstrap.cs` — Ensures the interaction prompt, `ShootingCrosshairUI`, and `PlayerHUD` exist and binds the HUD to the character.
-    - `HudSpriteFactory.cs` — Procedurally builds SDF/vector HUD icons (`Medical`, `Bullet`, `Zombie`, `PlayerMapArrow`, `BikeStar`) and minimap textures (`256×256`).
+    - `HudSpriteFactory.cs` — Procedurally builds SDF/vector HUD icons (`Medical`, `Bullet`, `Zombie`, `PlayerMapArrow`, `BikeStar`, `GroupPeopleIcon` 128 px) and minimap textures (`256×256`).
     - `ShootingCrosshairUI.cs` — Center-screen target dot (white normally, turns red over live zombies via 20 Hz check, pulses on shot).
-    - `PlayerHUD.cs` — Runtime-built tactical HUD: top-left card with `HEALTH`, stance badge, `%`, animated health bar, syringe/bullet/zombie-kill icon counters, magazine/reserve ammo & reload readout, wave badge, baked minimap (`212×252` card, `188×188` viewport) with player arrow & bike locator, keybind hint bar, damage vignette flash, `Pause` menu (`ESC` / `P` / Gamepad Start, `440×364` card with `X` close, `GameSettings` mouse sensitivity & master volume sliders, Restart Match, Main Menu, `AudioListener.pause`), and `GAME OVER` screen (reloads after `3 s`).
+    - `PlayerHUD.cs` — Runtime-built tactical HUD: top-left card with `HEALTH`, stance badge, `%`, animated health bar, syringe/bullet/zombie-kill icon counters, magazine/reserve ammo & reload readout, wave badge, baked minimap (`224×238` single-player / `224×274` multiplayer unified card, `200×200` viewport) with player arrow, bike locator, and integrated multiplayer group-icon + live player-count footer, keybind hint bar, damage vignette flash, `Pause` menu (`ESC` / `P` / Gamepad Start, `440×364` card with `X` close, `GameSettings` mouse sensitivity & master volume sliders, Restart Match, Main Menu, `AudioListener.pause`), and `GAME OVER` screen (reloads after `3 s`).
+
+  - **`Multiplayer/`**
+    - `MultiplayerProtocol.cs` — Zero-dependency binary UDP packet encoder/decoder (magic header validated) for LAN/localhost discovery beacons, join/leave/heartbeat, 20 Hz `PlayerState`, `PlayerShot`, `PlayerMelee`, `PlayerInteract`, and `PlayerAction` events.
+    - `MultiplayerManager.cs` — `DontDestroyOnLoad` UDP session manager supporting **Create Room** (unique 6-character code), **Join Room** (room code discovery or direct `IP:PORT`), and **Global** (auto-joins any open public room or auto-hosts one with no restrictions). Relays real-time player state, gunfire, melee, jump/talk actions, and pickup removals across clients.
+    - `RemotePlayerAvatar.cs` — Smoothly interpolates remote survivors in the shared world (position, rotation, stance, Animator locomotion, `Attack`/`Jump`/`Talk` triggers, equipped weapon model, gunfire VFX/audio, hit-flash tint, death pose, and floating callsign + health bar nametag).
 
   - **`Audio/`**
     - `GameAudio.cs` — Procedural 3D `AudioClip` synthesizer (22050 Hz) + recorded variants (`Resources/Audio/gunshot.mp3`, `zombie.mp3`) + 18-source ring pool covering gunshots, bullet impacts, melee swings/hits, weapon swap, zombie vocals, water wash/splashes. `PlayEmptyClick` is a no-op (silent).
@@ -249,6 +254,10 @@ Top-level folders: `Animations/`, `Characters/`, `Resources/`, `Scenes/`, `Scrip
    - Directional shadows are disabled at runtime; `BlobShadow` grounds actors. `Bullet`/`Spark`/`GameAudio` pools and `RaycastNonAlloc`/`OverlapSphereNonAlloc` avoid GC spikes.
 4. **Config Assets:**
    - Weapons and zombies are backed by `ScriptableObject` assets in `Assets/_Project/Resources/Config/` (managed via `Tools > Generate Config Assets` / `Tools > Reset Config Assets to Defaults`).
+5. **Multiplayer Transport & HUD:**
+   - Built with zero external networking packages or cloud-project linking (`System.Net.Sockets.UdpClient` + LAN/localhost discovery on port `47777`, plus direct `IP:PORT` connect).
+   - Remote players spawn as individual `RemotePlayerAvatar` characters in the shared `Scene_A` world and sync at `20 Hz`. In-game player count is integrated inside `LocationMapCard` (group icon left, count right) for both **Global** and **Room** modes.
+   - Cross-internet matchmaking can be plugged in later by linking a Unity Cloud Project ID and swapping the transport layer inside `MultiplayerManager.cs` to Unity Relay/Lobby.
 
 ---
 
@@ -283,6 +292,7 @@ Run through this checklist after **every** code, asset, scene, or package update
 - [ ] Weapons: default `AK74`, `Left Mouse` fire/slash, `Right Mouse` bash/heavy, `R` reload, `Tab` swap, `Q` drop, `E` pickup.
 - [ ] Syringes (`F` heals `10%`), `Bike_B` (`E` mount/dismount, `WASD`/`Space` drive/brake), wave progression (`12` kills/wave), minimap & bike star marker, `Pause` (`Esc`/`P`, sensitivity & volume sliders, Restart Match, Main Menu), and `GAME OVER` reload (`3 s`).
 - [ ] Zombies spawn only on dry land, avoid deep water, separate cleanly (`ZombieSpatialGrid`), flash red on hit, and collapse/respawn.
+- [ ] Multiplayer: **Create Room** (code copy & deploy), **Join Room** (code / `IP:PORT`), and **Global** connect cleanly; unified minimap footer shows group icon + live player count; remote survivors sync movement, animations, weapons, attacks, health, and pickup removals.
 
 ### D. Docs & Hygiene
 - [ ] Remove empty `_to_delete/` folder when convenient.

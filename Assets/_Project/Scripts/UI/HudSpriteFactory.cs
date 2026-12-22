@@ -84,6 +84,30 @@ public static class HudSpriteFactory
         return d;
     });
 
+    /// <summary>Razor-sharp 128px group-of-people silhouette icon for the unified minimap footer.</summary>
+    public static Sprite CreateGroupIconSprite() => BuildIconSprite("GroupPeopleIcon", 128, (x, y) =>
+    {
+        // Center foreground person
+        float centerHead = Vector2.Distance(new Vector2(x, y), new Vector2(0f, 0.30f)) - 0.19f;
+        float centerBody = Mathf.Max(SignedBox(x, y + 0.24f, 0.28f, 0.24f, 0.18f), -(y + 0.44f));
+        float center = Mathf.Min(centerHead, centerBody);
+
+        // Clean cutout halo around center person so side figures separate crisply at 20px
+        float centerHalo = center - 0.06f;
+
+        // Left background person
+        float leftHead = Vector2.Distance(new Vector2(x, y), new Vector2(-0.54f, 0.18f)) - 0.145f;
+        float leftBody = Mathf.Max(SignedBox(x + 0.54f, y + 0.28f, 0.20f, 0.18f, 0.14f), -(y + 0.44f));
+        float left = Mathf.Max(Mathf.Min(leftHead, leftBody), -centerHalo);
+
+        // Right background person
+        float rightHead = Vector2.Distance(new Vector2(x, y), new Vector2(0.54f, 0.18f)) - 0.145f;
+        float rightBody = Mathf.Max(SignedBox(x - 0.54f, y + 0.28f, 0.20f, 0.18f, 0.14f), -(y + 0.44f));
+        float right = Mathf.Max(Mathf.Min(rightHead, rightBody), -centerHalo);
+
+        return Mathf.Min(center, Mathf.Min(left, right));
+    });
+
     public static Sprite CreateRoundedRectSprite(string name, int size, float cornerRadiusPx, float strokePx, bool borderOnly)
     {
         Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)

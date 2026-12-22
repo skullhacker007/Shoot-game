@@ -13,9 +13,10 @@ using UnityEngine.UI;
 /// </summary>
 public class PlayerHUD : MonoBehaviour
 {
-    private const float MinimapCardWidth = 212f;
-    private const float MinimapCardHeight = 226f;
-    private const float MinimapViewportSize = 188f;
+    private const float MinimapCardWidth = 224f;
+    private const float MinimapCardHeight = 238f;
+    private const float MinimapViewportSize = 200f;
+    private const float MpFooterHeight = 40f;
 
     private static readonly Color PanelBgColor = new Color(0.06f, 0.08f, 0.11f, 0.78f);
     private static readonly Color DividerColor = new Color(1f, 1f, 1f, 0.16f);
@@ -58,6 +59,13 @@ public class PlayerHUD : MonoBehaviour
     private GameObject pausePanel;
     private GameObject gameOverPanel;
     private GameObject createdEventSystem;
+
+    private RectTransform mapCardRect;
+    private GameObject mpFooterRow;
+    private TextMeshProUGUI mpPlayerCountText;
+    private Sprite groupPeopleSprite;
+    private int lastMpPlayerCount = -1;
+    private bool lastMpVisible;
 
     private RawImage minimapImage;
     private RectTransform minimapSurfaceRect;
@@ -132,6 +140,7 @@ public class PlayerHUD : MonoBehaviour
         HudSpriteFactory.DestroySprite(pauseAimSprite);
         HudSpriteFactory.DestroySprite(pauseVolSprite);
         if (minimapTexture != null) { Destroy(minimapTexture); minimapTexture = null; }
+        if (groupPeopleSprite != null) { Destroy(groupPeopleSprite.texture); Destroy(groupPeopleSprite); groupPeopleSprite = null; }
         if (createdEventSystem != null) { Destroy(createdEventSystem); createdEventSystem = null; }
     }
 
@@ -195,6 +204,7 @@ public class PlayerHUD : MonoBehaviour
         if (!isPaused && !gameOver)
         {
             UpdateLocationMinimap();
+            UpdateMultiplayerFooter();
 
             statusRefreshTimer -= dt;
             if (statusRefreshTimer <= 0f)
@@ -300,6 +310,30 @@ public class PlayerHUD : MonoBehaviour
         if (!paused) GameSettings.Save();
     }
 
+    private void UpdateMultiplayerFooter()
+    {
+        if (mapCardRect == null || mpFooterRow == null)
+        {
+            return;
+        }
+
+        MultiplayerManager mp = MultiplayerManager.Instance;
+        bool show = mp != null && mp.IsConnected;
+
+        if (show != lastMpVisible)
+        {
+            lastMpVisible = show;
+            mpFooterRow.SetActive(show);
+            mapCardRect.sizeDelta = new Vector2(MinimapCardWidth, show ? MinimapCardHeight + MpFooterHeight - 4f : MinimapCardHeight);
+        }
+
+        if (show && mpPlayerCountText != null && mp.PlayerCount != lastMpPlayerCount)
+        {
+            lastMpPlayerCount = mp.PlayerCount;
+            mpPlayerCountText.text = lastMpPlayerCount.ToString();
+        }
+    }
+
     private void RestartGameplay()
     {
         Time.timeScale = 1f;
@@ -314,6 +348,7 @@ public class PlayerHUD : MonoBehaviour
         Time.timeScale = 1f;
         AudioListener.pause = false;
         GameSettings.Save();
+        MultiplayerManager.Instance?.Disconnect(notifyRemote: true);
         GameLoader.PrepareForSceneReload();
         ThirdPersonCamera.SetCursorLocked(false);
         SceneManager.LoadScene(GameConstants.LoaderSceneName);
@@ -1229,6 +1264,7 @@ public class PlayerHUD : MonoBehaviour
     private void BuildLocationMinimap(Transform canvasParent)
     {
         RectTransform mapCard = CreatePanel(canvasParent, "LocationMapCard", new Vector2(1f, 1f), new Vector2(-24f, -20f), new Vector2(MinimapCardWidth, MinimapCardHeight), AccentCyanColor, out _, accentOnRight: true);
+        mapCardRect = mapCard;
 
         var titleLabel = CreateText(mapCard, "MapLabel", 11f, new Vector2(0f, 1f), new Vector2(10f, -8f), new Vector2(92f, 18f), TextAlignmentOptions.MidlineLeft);
         titleLabel.text = "LOCATION";
@@ -1257,6 +1293,51 @@ public class PlayerHUD : MonoBehaviour
         minimapSurfaceRect.anchorMax = Vector2.one;
         minimapSurfaceRect.offsetMin = new Vector2(1f, 1f);
         minimapSurfaceRect.offsetMax = new Vector2(-1f, -1f);
+
+        // Unified multiplayer footer inside LocationMapCard (shown only in Multiplayer mode)
+        mpFooterRow = new GameObject("MpPlayerCountFooter", typeof(RectTransform));
+        mpFooterRow.transform.SetParent(mapCard, false);
+        RectTransform fRect = mpFooterRow.GetComponent<RectTransform>();
+        fRect.anchorMin = new Vector2(0f, 0f);
+        fRect.anchorMax = new Vector2(1f, 0f);
+        fRect.pivot = new Vector2(0.5f, 0f);
+        fRect.anchoredPosition = new Vector2(0f, 0f);
+        fRect.sizeDelta = new Vector2(0f, MpFooterHeight);
+
+        GameObject divObj = new GameObject("FooterDivider", typeof(RectTransform), typeof(Image));
+        divObj.transform.SetParent(fRect, false);
+        RectTransform dRect = divObj.GetComponent<RectTransform>();
+        dRect.anchorMin = new Vector2(0f, 1f);
+        dRect.anchorMax = new Vector2(1f, 1f);
+        dRect.pivot = new Vector2(0.5f, 1f);
+        dRect.offsetMin = new Vector2(10f, -1f);
+        dRect.offsetMax = new Vector2(-14f, 0f);
+        Image divImg = divObj.GetComponent<Image>();
+        divImg.color = new Color(1f, 1f, 1f, 0.14f);
+        divImg.raycastTarget = false;
+
+        groupPeopleSprite = HudSpriteFactory.CreateGroupIconSprite();
+        GameObject gIconObj = new GameObject("GroupIcon", typeof(RectTransform), typeof(Image));
+        gIconObj.transform.SetParent(fRect, false);
+        RectTransform gRect = gIconObj.GetComponent<RectTransform>();
+        gRect.anchorMin = new Vector2(0f, 0.5f);
+        gRect.anchorMax = new Vector2(0f, 0.5f);
+        gRect.pivot = new Vector2(0f, 0.5f);
+        gRect.anchoredPosition = new Vector2(11f, -0.5f);
+        gRect.sizeDelta = new Vector2(28f, 28f);
+        Image gImg = gIconObj.GetComponent<Image>();
+        gImg.sprite = groupPeopleSprite;
+        gImg.color = new Color(0.90f, 0.94f, 0.98f, 0.96f);
+        gImg.preserveAspect = true;
+        gImg.raycastTarget = false;
+
+        mpPlayerCountText = CreateText(fRect, "PlayerCountValue", 20f, new Vector2(1f, 0.5f), new Vector2(-14f, -0.5f), new Vector2(72f, 28f), TextAlignmentOptions.MidlineRight);
+        mpPlayerCountText.font = hudFont;
+        mpPlayerCountText.text = "1";
+        mpPlayerCountText.color = new Color(0.96f, 0.98f, 1f, 0.99f);
+        mpPlayerCountText.raycastTarget = false;
+
+        mpFooterRow.SetActive(false);
 
         GameObject rawObj = new GameObject("MapTerrainImage", typeof(RectTransform), typeof(RawImage));
         rawObj.transform.SetParent(minimapSurfaceRect, false);
