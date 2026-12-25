@@ -37,11 +37,20 @@ namespace Shoot.EditorTools
         private float floatGapTolerance = 0.15f;
         private float baseEmbedDepth = 0.08f;
 
-        private float islandRadiusMeters = 360f;
-        private float coastTransitionMeters = 60f;
+        private float islandRadiusMeters = 490f;
+        private float coastTransitionMeters = 24f;
         private float plateauHeightAboveWater = 2.5f;
         private float edgeOrganicVariation = 0.0f;
         private int islandSmoothPasses = 0;
+        private bool fitCircleToCurrentTerrain = true;
+        private bool addRollingHeights = false;
+        private float hillHeightMeters = 4.5f;
+        private float hillNoiseScale = 160f;
+        private float centerFlatRadiusMeters = 240f;
+        private int hillSmoothPasses = 4;
+        private float expandAmountMeters = 100f;
+        private bool autoExpandTerrainBounds = false;
+        private float terrainEdgeMarginMeters = 16f;
 
         [MenuItem("Tools/Scene_A/Factory & Coastline Tool")]
         public static void OpenWindow()
@@ -79,8 +88,22 @@ namespace Shoot.EditorTools
         public static void QuickShapeCircularIsland()
         {
             var win = CreateInstance<FactoryAndTerrainEdgeWindow>();
+            win.edgeOrganicVariation = 0f;
+            win.addRollingHeights = false;
+            win.fitCircleToCurrentTerrain = true;
+            win.autoExpandTerrainBounds = false;
+            win.coastTransitionMeters = 24f;
+            win.islandSmoothPasses = 0;
+            win.terrainEdgeMarginMeters = 16f;
             win.ShapeCircularIsland();
             DestroyImmediate(win);
+        }
+
+        [MenuItem("Tools/Scene_A/Expand Circular Island (+100m)")]
+        public static void QuickExpandCircularIsland()
+        {
+            var win = GetWindow<FactoryAndTerrainEdgeWindow>("Factory & Coastline");
+            win.ExpandCircularIsland(100f);
         }
 
         private void OnGUI()
@@ -142,11 +165,31 @@ namespace Shoot.EditorTools
 
             EditorGUILayout.Space(12f);
             EditorGUILayout.LabelField("Circular Island Shape", EditorStyles.boldLabel);
-            islandRadiusMeters = EditorGUILayout.Slider("Island Radius (m)", islandRadiusMeters, 150f, 470f);
-            coastTransitionMeters = EditorGUILayout.Slider("Coast Transition Width (m)", coastTransitionMeters, 12f, 120f);
+            fitCircleToCurrentTerrain = EditorGUILayout.Toggle("Fit Circle To Terrain", fitCircleToCurrentTerrain);
+            using (new EditorGUI.DisabledScope(fitCircleToCurrentTerrain))
+            {
+                islandRadiusMeters = EditorGUILayout.Slider("Island Radius (m)", islandRadiusMeters, 150f, 1500f);
+            }
+            coastTransitionMeters = EditorGUILayout.Slider("Coast Transition Width (m)", coastTransitionMeters, 12f, 220f);
             plateauHeightAboveWater = EditorGUILayout.Slider("Plateau Height Above Water (m)", plateauHeightAboveWater, 0.5f, 15f);
             edgeOrganicVariation = EditorGUILayout.Slider("Organic Edge Variation", edgeOrganicVariation, 0f, 0.12f);
-            islandSmoothPasses = EditorGUILayout.IntSlider("Coast Smooth Passes", islandSmoothPasses, 0, 6);
+            islandSmoothPasses = EditorGUILayout.IntSlider("Coast Smooth Passes", islandSmoothPasses, 0, 10);
+            addRollingHeights = EditorGUILayout.Toggle("Add New Soft Heights", addRollingHeights);
+            using (new EditorGUI.DisabledScope(!addRollingHeights))
+            {
+                hillHeightMeters = EditorGUILayout.Slider("New Hill Height (m)", hillHeightMeters, 0f, 20f);
+                hillNoiseScale = EditorGUILayout.Slider("Hill Scale (m)", hillNoiseScale, 40f, 400f);
+                centerFlatRadiusMeters = EditorGUILayout.Slider("Flat Center Radius (m)", centerFlatRadiusMeters, 0f, 600f);
+                hillSmoothPasses = EditorGUILayout.IntSlider("Hill Smooth Passes", hillSmoothPasses, 0, 10);
+            }
+            autoExpandTerrainBounds = EditorGUILayout.Toggle("Auto-Expand Terrain Size", autoExpandTerrainBounds);
+            terrainEdgeMarginMeters = EditorGUILayout.Slider("Terrain Edge Margin (m)", terrainEdgeMarginMeters, 10f, 100f);
+            expandAmountMeters = EditorGUILayout.Slider("Expand Step (m)", expandAmountMeters, 10f, 300f);
+
+            if (GUILayout.Button($"Expand Circular Island (+{expandAmountMeters:F0}m)", GUILayout.Height(24f)))
+            {
+                ExpandCircularIsland(expandAmountMeters);
+            }
 
             if (GUILayout.Button("Shape Circular Island (Center of Water)", GUILayout.Height(26f)))
             {
@@ -662,6 +705,96 @@ namespace Shoot.EditorTools
             return bestCenter;
         }
 
+        private void EnsureTerrainCoversCircle(Terrain terrain, Vector3 waterCenter, float requiredRadius)
+        {
+            TerrainData data = terrain.terrainData;
+            Vector3 oldPos = terrain.transform.position;
+            Vector3 oldSize = data.size;
+            Vector3 oldCenter = new Vector3(oldPos.x + oldSize.x * 0.5f, oldPos.y, oldPos.z + oldSize.z * 0.5f);
+
+            float maxOrganicRadius = requiredRadius * (1f + edgeOrganicVariation);
+            float neededHalfX = Mathf.Abs(waterCenter.x - oldCenter.x) + maxOrganicRadius + terrainEdgeMarginMeters;
+            float neededHalfZ = Mathf.Abs(waterCenter.z - oldCenter.z) + maxOrganicRadius + terrainEdgeMarginMeters;
+
+            float newSizeX = Mathf.Max(oldSize.x, Mathf.Ceil(neededHalfX * 2f));
+            float newSizeZ = Mathf.Max(oldSize.z, Mathf.Ceil(neededHalfZ * 2f));
+
+            if (newSizeX <= oldSize.x + 0.01f && newSizeZ <= oldSize.z + 0.01f)
+            {
+                return;
+            }
+
+            Vector3 newPos = new Vector3(oldCenter.x - newSizeX * 0.5f, oldPos.y, oldCenter.z - newSizeZ * 0.5f);
+            TreeInstance[] oldTrees = data.treeInstances;
+
+            Undo.RecordObject(terrain.transform, "Expand Terrain Bounds");
+            Undo.RecordObject(data, "Expand Terrain Size");
+
+            data.size = new Vector3(newSizeX, oldSize.y, newSizeZ);
+            terrain.transform.position = newPos;
+
+            // Keep existing trees anchored at their original world positions after resizing TerrainData.size.
+            if (oldTrees != null && oldTrees.Length > 0)
+            {
+                TreeInstance[] remapped = new TreeInstance[oldTrees.Length];
+                for (int i = 0; i < oldTrees.Length; i++)
+                {
+                    TreeInstance ti = oldTrees[i];
+                    float worldX = oldPos.x + ti.position.x * oldSize.x;
+                    float worldZ = oldPos.z + ti.position.z * oldSize.z;
+                    ti.position = new Vector3(
+                        Mathf.Clamp01((worldX - newPos.x) / newSizeX),
+                        ti.position.y,
+                        Mathf.Clamp01((worldZ - newPos.z) / newSizeZ));
+                    remapped[i] = ti;
+                }
+                data.SetTreeInstances(remapped, false);
+            }
+
+            EditorUtility.SetDirty(terrain);
+            EditorUtility.SetDirty(terrain.transform);
+            EditorUtility.SetDirty(data);
+
+            Debug.Log($"[FactoryAndCoastline] Expanded Terrain size from {oldSize.x:F0}x{oldSize.z:F0}m to {newSizeX:F0}x{newSizeZ:F0}m " +
+                      $"and shifted position from ({oldPos.x:F1}, {oldPos.z:F1}) to ({newPos.x:F1}, {newPos.z:F1}) to stay centered.");
+        }
+
+        private void ExpandCircularIsland(float deltaMeters)
+        {
+            Scene scene = EnsureSceneAOpen();
+            if (!scene.IsValid()) return;
+
+            Terrain terrain = FindTerrain(scene);
+            if (terrain == null)
+            {
+                Debug.LogError("[FactoryAndCoastline] No Terrain found in Scene_A.");
+                return;
+            }
+
+            islandRadiusMeters = Mathf.Clamp(islandRadiusMeters + deltaMeters, 150f, 1500f);
+
+            if (!autoExpandTerrainBounds)
+            {
+                Vector3 waterCenter = ResolveWaterCenter(scene, terrain);
+                Vector3 tPos = terrain.transform.position;
+                Vector3 tSize = terrain.terrainData.size;
+
+                float distLeft = waterCenter.x - tPos.x;
+                float distRight = (tPos.x + tSize.x) - waterCenter.x;
+                float distBottom = waterCenter.z - tPos.z;
+                float distTop = (tPos.z + tSize.z) - waterCenter.z;
+                float maxSafeRadius = Mathf.Max(150f, Mathf.Min(Mathf.Min(distLeft, distRight), Mathf.Min(distBottom, distTop)) - terrainEdgeMarginMeters);
+
+                if (islandRadiusMeters > maxSafeRadius)
+                {
+                    Debug.LogWarning($"[FactoryAndCoastline] Clamped island radius from {islandRadiusMeters:F1}m to {maxSafeRadius:F1}m to fit within Terrain bounds ({tSize.x:F0}x{tSize.z:F0}m). Enable 'Auto-Expand Terrain Size' to grow further.");
+                    islandRadiusMeters = maxSafeRadius;
+                }
+            }
+
+            ShapeCircularIsland();
+        }
+
         private void ShapeCircularIsland()
         {
             Scene scene = EnsureSceneAOpen();
@@ -676,6 +809,11 @@ namespace Shoot.EditorTools
 
             float waterY = ResolveWaterY(scene);
             Vector3 waterCenter = ResolveWaterCenter(scene, terrain);
+            if (autoExpandTerrainBounds)
+            {
+                EnsureTerrainCoversCircle(terrain, waterCenter, islandRadiusMeters);
+            }
+
             TerrainData data = terrain.terrainData;
             int res = data.heightmapResolution;
             Vector3 tPos = terrain.transform.position;
@@ -683,11 +821,28 @@ namespace Shoot.EditorTools
             float baseY = tPos.y;
             float sizeY = tSize.y;
 
+            if (fitCircleToCurrentTerrain)
+            {
+                float distLeft = waterCenter.x - tPos.x;
+                float distRight = (tPos.x + tSize.x) - waterCenter.x;
+                float distBottom = waterCenter.z - tPos.z;
+                float distTop = (tPos.z + tSize.z) - waterCenter.z;
+                float maxSafeRadius = Mathf.Min(Mathf.Min(distLeft, distRight), Mathf.Min(distBottom, distTop)) - terrainEdgeMarginMeters;
+                if (maxSafeRadius > 20f)
+                {
+                    islandRadiusMeters = maxSafeRadius / (1f + edgeOrganicVariation);
+                }
+            }
+
             float waterNorm = Mathf.Clamp01((waterY - baseY) / sizeY);
             float seabedNorm = Mathf.Clamp01((waterY - uniformWaterDepth - baseY) / sizeY);
             float plateauNorm = Mathf.Clamp01((waterY + plateauHeightAboveWater - baseY) / sizeY);
+            float hillAmpNorm = (addRollingHeights && hillHeightMeters > 0f) ? (hillHeightMeters / sizeY) : 0f;
+            float noiseOffsetX = (seed % 1000) * 1.37f + 19.3f;
+            float noiseOffsetZ = ((seed / 1000) % 1000) * 1.73f + 41.7f;
+            float safeNoiseScale = Mathf.Max(20f, hillNoiseScale);
 
-            Undo.RecordObject(data, "Shape Raised Flat Circular Island");
+            Undo.RecordObject(data, "Shape Raised Circular Island With Soft Heights");
 
             float[,] output = new float[res, res];
 
@@ -724,6 +879,32 @@ namespace Shoot.EditorTools
                     float outerRadius = islandRadiusMeters * (1f + organic);
                     float innerRadius = Mathf.Max(10f, outerRadius - coastTransitionMeters);
 
+                    float landHeightNorm = plateauNorm;
+                    if (hillAmpNorm > 0f && dist < outerRadius)
+                    {
+                        float nx = worldX / safeNoiseScale + noiseOffsetX;
+                        float nz = worldZ / safeNoiseScale + noiseOffsetZ;
+                        float fbm =
+                            0.60f * Mathf.PerlinNoise(nx, nz) +
+                            0.28f * Mathf.PerlinNoise(nx * 2.03f + 13.7f, nz * 2.03f - 9.4f) +
+                            0.12f * Mathf.PerlinNoise(nx * 4.11f - 21.3f, nz * 4.11f + 17.9f);
+
+                        // Blend hills in smoothly outside the flat central play area.
+                        float hillFadeIn = 1f;
+                        if (centerFlatRadiusMeters > 0f)
+                        {
+                            float blendSpan = Mathf.Max(40f, coastTransitionMeters);
+                            float tIn = Mathf.Clamp01((dist - centerFlatRadiusMeters) / blendSpan);
+                            hillFadeIn = tIn * tIn * tIn * (tIn * (tIn * 6f - 15f) + 10f);
+                        }
+
+                        // Fade hills back down gently before the outer coastal slope so the circle edge stays clean and soft.
+                        float tOut = Mathf.Clamp01((innerRadius - dist) / Mathf.Max(30f, coastTransitionMeters * 0.8f));
+                        float hillFadeOut = tOut * tOut * tOut * (tOut * (tOut * 6f - 15f) + 10f);
+
+                        landHeightNorm = Mathf.Clamp01(plateauNorm + fbm * hillAmpNorm * hillFadeIn * hillFadeOut);
+                    }
+
                     if (dist >= outerRadius)
                     {
                         // Surrounding water body: 100% uniform seabed depth, zero spikes or overlaps.
@@ -732,22 +913,58 @@ namespace Shoot.EditorTools
                     }
                     else if (dist > innerRadius)
                     {
-                        // Perfectly smooth quintic S-curve transition from flat raised plateau into uniform seabed.
+                        // Smooth quintic S-curve transition from raised island into uniform seabed.
                         float u = Mathf.Clamp01((dist - innerRadius) / (outerRadius - innerRadius));
                         float smoother = u * u * u * (u * (u * 6f - 15f) + 10f);
-                        output[z, x] = Mathf.Lerp(plateauNorm, seabedNorm, smoother);
+                        output[z, x] = Mathf.Lerp(landHeightNorm, seabedNorm, smoother);
                         coastCells++;
                     }
                     else
                     {
-                        // Continuous, unbroken, completely flat and uniform raised island surface.
-                        output[z, x] = plateauNorm;
+                        // Raised circular island with optional soft rolling heights.
+                        output[z, x] = landHeightNorm;
                         plateauCells++;
                     }
                 }
             }
 
-            // Optional extra smoothing passes on the coastal ring only.
+            // Soften newly added rolling heights across the circular island area.
+            if (addRollingHeights && hillSmoothPasses > 0)
+            {
+                float[,] scratch = new float[res, res];
+                float maxHillSmoothRadius = islandRadiusMeters * (1f + edgeOrganicVariation) + 10f;
+
+                for (int pass = 0; pass < hillSmoothPasses; pass++)
+                {
+                    System.Array.Copy(output, scratch, output.Length);
+                    for (int z = 1; z < res - 1; z++)
+                    {
+                        float worldZ = tPos.z + z * cellStepZ;
+                        float dz = worldZ - waterCenter.z;
+
+                        for (int x = 1; x < res - 1; x++)
+                        {
+                            float worldX = tPos.x + x * cellStepX;
+                            float dx = worldX - waterCenter.x;
+                            float dist = Mathf.Sqrt(dx * dx + dz * dz);
+
+                            if (dist < centerFlatRadiusMeters || dist > maxHillSmoothRadius)
+                            {
+                                continue;
+                            }
+
+                            scratch[z, x] = (
+                                output[z, x] * 4f +
+                                output[z, x - 1] + output[z, x + 1] +
+                                output[z - 1, x] + output[z + 1, x]
+                            ) / 8f;
+                        }
+                    }
+                    System.Array.Copy(scratch, output, output.Length);
+                }
+            }
+
+            // Optional extra smoothing passes on the coastal ring only (isotropic 3x3 Gaussian kernel).
             if (islandSmoothPasses > 0)
             {
                 float[,] scratch = new float[res, res];
@@ -774,20 +991,30 @@ namespace Shoot.EditorTools
                                 continue;
                             }
 
+                            // 3x3 Gaussian kernel keeps circular symmetry instead of flattening N/S/E/W edges.
                             scratch[z, x] = (
                                 output[z, x] * 4f +
-                                output[z, x - 1] + output[z, x + 1] +
-                                output[z - 1, x] + output[z + 1, x]
-                            ) / 8f;
+                                (output[z, x - 1] + output[z, x + 1] + output[z - 1, x] + output[z + 1, x]) * 2f +
+                                (output[z - 1, x - 1] + output[z - 1, x + 1] + output[z + 1, x - 1] + output[z + 1, x + 1])
+                            ) / 16f;
                         }
                     }
                     System.Array.Copy(scratch, output, output.Length);
                 }
             }
 
+            // Guarantee outer terrain borders remain strictly at uniform seabed depth with zero edge spikes.
+            for (int i = 0; i < res; i++)
+            {
+                output[0, i] = seabedNorm;
+                output[res - 1, i] = seabedNorm;
+                output[i, 0] = seabedNorm;
+                output[i, res - 1] = seabedNorm;
+            }
+
             data.SetHeights(0, 0, output);
             data.SyncHeightmap();
-            terrain.heightmapPixelError = 2f;
+            terrain.heightmapPixelError = 1f;
             terrain.heightmapMaximumLOD = 0;
             EditorUtility.SetDirty(terrain);
             EditorUtility.SetDirty(data);
